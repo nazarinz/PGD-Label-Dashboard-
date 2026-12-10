@@ -1,0 +1,6 @@
+{
+  "name": "Label Print Control System",
+  "description": "Executive Dashboard and Production Control System for label printing operations, PODD risk tracking, printer capacity, material stock, and PIC floor execution.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
