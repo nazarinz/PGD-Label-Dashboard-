@@ -17,6 +17,7 @@ import {
   SpecialLabelView,
 } from './components/views/PlannerViews';
 import { RadarRisikoView } from './components/views/RadarRisikoView';
+import { GoogleSheetsSyncModal } from './components/GoogleSheetsSyncModal';
 import { ControlSystemProvider, useControlSystem } from './context/ControlSystemContext';
 
 function AppShell() {
@@ -94,6 +95,8 @@ function AppShell() {
           </button>
         </div>
       )}
+      {/* Google Sheets Confirmation Modal */}
+      <GoogleSheetsSyncModal />
     </>
   );
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatIndonesianNumber } from '../data/initialData';
-import { LabelBreakdownItem, LabelCategoryKey, TrackingOrder } from '../types';
+import { LabelBreakdownItem, LabelCategoryKey, PicOperator, TrackingOrder } from '../types';
 
 interface OrderLabelInlineSummaryProps {
   order: TrackingOrder;
@@ -78,12 +78,28 @@ interface OrderLabelBreakdownPanelProps {
   order: TrackingOrder;
   onMarkPrinted: (orderId: string, category: LabelCategoryKey) => void;
   highlightCategory?: 'Semua' | LabelCategoryKey;
+  pics?: PicOperator[];
+  onAssignComponentPic?: (orderId: string, category: LabelCategoryKey, picId: string) => void;
 }
 
 function renderStatusText(item: LabelBreakdownItem) {
+  const rawLabelMap: Record<string, string> = {
+    not_ordered: 'Belum Order',
+    wait_cs_data: 'Tunggu Data CS',
+    check_mm: 'Cek MM',
+    mixed: 'Sebagian Print',
+    unknown: 'Perlu Cek',
+  };
   switch (item.status) {
-    case 'Not ready':
-      return <span className="font-medium text-status-critical">Not ready</span>;
+    case 'Not ready': {
+      const detail = item.rawStatus && rawLabelMap[item.rawStatus] ? rawLabelMap[item.rawStatus] : 'Not ready';
+      return (
+        <span className="font-medium text-status-critical">
+          {detail}
+          {item.printDate ? ` · ${item.printDate}` : ''}
+        </span>
+      );
+    }
     case 'Printed':
       return (
         <span className="font-medium text-status-safe tabular-nums">
@@ -106,6 +122,8 @@ export function OrderLabelBreakdownPanel({
   order,
   onMarkPrinted,
   highlightCategory = 'Semua',
+  pics = [],
+  onAssignComponentPic,
 }: OrderLabelBreakdownPanelProps) {
   const breakdown = order.labelBreakdown ?? [];
   const notReadyItems = breakdown.filter((b) => b.status === 'Not ready');
@@ -120,6 +138,22 @@ export function OrderLabelBreakdownPanel({
             <span>
               Line <strong className="text-light-on-surface tabular-nums">{order.line}</strong>
             </span>
+          )}
+          {order.gpsCustNo && (
+            <>
+              {order.line && <span aria-hidden="true">·</span>}
+              <span>
+                GPS Cust <strong className="text-light-on-surface tabular-nums">{order.gpsCustNo}</strong>
+              </span>
+            </>
+          )}
+          {order.siCode && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>
+                SI <strong className="text-light-on-surface tabular-nums">{order.siCode}</strong>
+              </span>
+            </>
           )}
           {order.modelName && (
             <>
@@ -176,6 +210,7 @@ export function OrderLabelBreakdownPanel({
               <th className="py-1.5 pr-3">Kategori</th>
               <th className="py-1.5 px-3">Item Code</th>
               <th className="py-1.5 px-3">Grup Printer</th>
+              <th className="py-1.5 px-3">PIC Seharusnya</th>
               <th className="py-1.5 px-3 text-right">Qty (pcs)</th>
               <th className="py-1.5 px-3">Status &amp; Tgl Cetak</th>
               <th className="py-1.5 pl-3 text-right">Aksi</th>
@@ -185,6 +220,15 @@ export function OrderLabelBreakdownPanel({
             {breakdown.map((item) => {
               const isHighlighted =
                 highlightCategory !== 'Semua' && item.category === highlightCategory;
+              const eligiblePics = pics.filter((p) => p.primaryGroup === item.printerGroup);
+              const validAssignedId =
+                item.assignedPicId && eligiblePics.some((p) => p.id === item.assignedPicId)
+                  ? item.assignedPicId
+                  : eligiblePics.length === 1
+                  ? eligiblePics[0].id
+                  : '';
+              const assignedPic = eligiblePics.find((p) => p.id === validAssignedId);
+
               return (
                 <tr
                   key={item.category}
@@ -199,6 +243,42 @@ export function OrderLabelBreakdownPanel({
                   <td className="py-2 px-3 text-light-on-surface-variant whitespace-nowrap">
                     {item.status === 'NO NEED' ? '—' : item.printerGroup}
                   </td>
+                  <td className="py-2 px-3 whitespace-nowrap">
+                    {item.status === 'NO NEED' ? (
+                      <span className="text-light-outline">—</span>
+                    ) : eligiblePics.length === 0 ? (
+                      <span className="text-light-on-surface-variant">Grup {item.printerGroup}</span>
+                    ) : onAssignComponentPic && item.status === 'Not ready' && eligiblePics.length > 1 ? (
+                      <select
+                        aria-label={`Pilih PIC ${item.printerGroup} untuk ${item.category}`}
+                        value={validAssignedId}
+                        onChange={(e) => onAssignComponentPic(order.id, item.category, e.target.value)}
+                        className="rounded border border-light-outline-variant bg-light-surface-container-lowest px-2 py-1 text-[11.5px] text-light-on-surface focus:outline-none focus:border-brand-teal"
+                      >
+                        <option value="" disabled>
+                          Pilih PIC ({item.printerGroup})...
+                        </option>
+                        {eligiblePics.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.shift.split(' ')[0]} {p.shift.split(' ')[1]})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span
+                        className={
+                          assignedPic
+                            ? 'text-light-on-surface font-medium'
+                            : 'text-light-on-surface-variant'
+                        }
+                        title={`Hanya dapat dicetak oleh PIC grup ${item.printerGroup}`}
+                      >
+                        {assignedPic
+                          ? assignedPic.name
+                          : eligiblePics.map((p) => p.name).join(' / ')}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-2 px-3 text-right font-mono-num tabular-nums">
                     {item.qtyPrs > 0 ? formatIndonesianNumber(item.qtyPrs) : '—'}
                   </td>
@@ -212,7 +292,7 @@ export function OrderLabelBreakdownPanel({
                         title={
                           order.csReady === 'N'
                             ? 'Artwork CS belum siap (CS = N)'
-                            : `Tandai ${item.category} sudah dicetak`
+                            : `Tandai ${item.category} sudah dicetak (${item.printerGroup})`
                         }
                         className="px-2.5 py-1 rounded bg-brand-teal text-on-brand-teal font-label text-[11px] font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity"
                       >

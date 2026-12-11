@@ -11,10 +11,13 @@ import {
   TODAY_LABEL,
 } from '../../data/initialData';
 import { LabelCategoryKey } from '../../types';
+import { PriorityBasisToggle } from '../PriorityBasisToggle';
 
 export function ExecutiveDashboardView() {
   const {
     setActiveSection,
+    priorityBasisLabel,
+    effectiveOnTimePct,
     urgentItemCount,
     urgentTotalPrs,
     csBlockedCount,
@@ -28,8 +31,18 @@ export function ExecutiveDashboardView() {
     dailyOutputs,
     adjustments,
     orders,
+    pics,
+    materials,
+    uploadHistory,
     setLabelCategoryFilter,
   } = useControlSystem();
+
+  const hasAnyData =
+    orders.length > 0 ||
+    dailyOutputs.length > 0 ||
+    materials.length > 0 ||
+    uploadHistory.length > 0 ||
+    printerGroups.length > 0;
 
   const [queueUnit, setQueueUnit] = useState<'days' | 'prs'>('days');
   const [hoveredDayIndex, setHoveredDayIndex] = useState<number | null>(null);
@@ -37,8 +50,8 @@ export function ExecutiveDashboardView() {
   const [showItemCodeTable, setShowItemCodeTable] = useState<boolean>(true);
 
   const sortedGroups = [...printerGroups].sort((a, b) => b.queueDays - a.queueDays);
-  const maxQueueDays = Math.max(60, ...sortedGroups.map((g) => g.queueDays));
-  const maxQueuePrs = Math.max(5000000, ...sortedGroups.map((g) => g.queuePrs));
+  const maxQueueDays = Math.max(CAPACITY_LIMIT_DAYS + 5, ...sortedGroups.map((g) => g.queueDays));
+  const maxQueuePrs = Math.max(100000, ...sortedGroups.map((g) => g.queuePrs));
 
   const maxOutputScale = 350000;
   const targetLinePct = Math.round((DAILY_CAPACITY_TARGET_PRS / maxOutputScale) * 100);
@@ -128,15 +141,25 @@ export function ExecutiveDashboardView() {
             Executive Dashboard
           </h1>
           <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-            Status pengiriman PODD, bottleneck printer, dan prioritas cetak hari ini
+            Status jadwal {priorityBasisLabel}, bottleneck printer, dan prioritas cetak hari ini
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-body-sm text-light-on-surface-variant">
+        <div className="flex flex-wrap items-center gap-3 text-body-sm text-light-on-surface-variant">
+          <PriorityBasisToggle compact />
+          <span aria-hidden="true">·</span>
           <span>
             Hari ini: <strong className="text-light-on-surface">{TODAY_LABEL}</strong>
           </span>
           <span aria-hidden="true">·</span>
-          {adjustments.isDataStale ? (
+          {!hasAnyData ? (
+            <button
+              type="button"
+              onClick={() => setActiveSection('data-update')}
+              className="text-brand-teal hover:underline font-medium whitespace-nowrap"
+            >
+              Belum ada data · Upload sekarang
+            </button>
+          ) : adjustments.isDataStale ? (
             <button
               type="button"
               onClick={() => setActiveSection('data-update')}
@@ -152,15 +175,38 @@ export function ExecutiveDashboardView() {
         </div>
       </header>
 
+      {!hasAnyData && (
+        <section
+          aria-label="Belum ada data produksi"
+          className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
+        >
+          <div className="flex flex-col gap-1">
+            <h2 className="font-headline text-headline-md text-light-on-surface">
+              Belum ada data yang di-upload
+            </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Upload file <strong>dashboard_bundle.json</strong> hasil Python ETL atau upload langsung laporan Excel di menu Update Data untuk menampilkan status belum print, kapasitas mesin, dan stok material.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveSection('data-update')}
+            className="inline-flex items-center justify-center px-4 py-2 rounded bg-brand-teal text-on-brand-teal hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap font-label text-label-lg"
+          >
+            Upload Data Produksi
+          </button>
+        </section>
+      )}
+
       {/* Data Freshness Warning Banner (> 3 hari) */}
-      {adjustments.isDataStale && (
+      {hasAnyData && adjustments.isDataStale && (
         <section
           aria-label="Peringatan update data tracking"
           className="border-b border-status-warning/50 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
         >
           <p className="font-body text-body-sm text-on-status-warning-container">
             <strong>Data belum di-update ({adjustments.trackingDaysOld} hari lalu):</strong> Tracking Report terakhir{' '}
-            {adjustments.trackingDateLabel}. Upload file terbaru agar data antrean dan estimasi PODD akurat.
+            {adjustments.trackingDateLabel}. Upload file terbaru agar data belum print dan estimasi {priorityBasisLabel} akurat.
           </p>
           <button
             type="button"
@@ -187,7 +233,7 @@ export function ExecutiveDashboardView() {
               {formatIndonesianNumber(urgentTotalPrs)} prs
             </p>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              {urgentItemCount} item lewat PODD atau mendekati deadline
+              {urgentItemCount} item lewat {priorityBasisLabel} atau mendekati deadline
             </p>
           </div>
           <span className="font-label text-label-lg text-brand-teal group-hover:underline">
@@ -243,21 +289,21 @@ export function ExecutiveDashboardView() {
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs h-full">
           <header>
             <h2 className="font-label text-label-sm text-light-on-surface-variant">
-              On-time PODD
+              On-time {priorityBasisLabel}
             </h2>
           </header>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-            {adjustments.onTimePoddPct}%
+            {hasAnyData ? `${effectiveOnTimePct}%` : '—'}
           </p>
-          <p className="font-mono-num text-[11px] text-status-critical">
-            -4% dibanding minggu lalu
+          <p className="font-mono-num text-[11px] text-light-on-surface-variant">
+            {hasAnyData ? `Order dengan jadwal ${priorityBasisLabel} aman` : 'Menunggu upload Tracking Report'}
           </p>
         </article>
 
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs h-full">
           <header>
             <h2 className="font-label text-label-sm text-light-on-surface-variant">
-              Total Backlog
+              Total Belum Print
             </h2>
           </header>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
@@ -304,15 +350,15 @@ export function ExecutiveDashboardView() {
           <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Beban Antrean per Grup Printer
+                Sisa Belum Print per Grup Printer
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Urutan beban kerja terpadat dibanding batas ideal {CAPACITY_LIMIT_DAYS} hari kerja
+                Urutan sisa label belum print dibanding batas ideal {CAPACITY_LIMIT_DAYS} hari kerja
               </p>
             </div>
             <div
               role="group"
-              aria-label="Satuan grafik antrean"
+              aria-label="Satuan grafik belum print"
               className="inline-flex rounded border border-light-outline-variant p-0.5 bg-light-surface shrink-0"
             >
               <button
@@ -343,54 +389,60 @@ export function ExecutiveDashboardView() {
           {/* Horizontal Bar Chart */}
           <div className="relative flex flex-col gap-gutter-md py-gutter-sm">
             <div className="relative flex flex-col gap-3">
-              {sortedGroups.map((group) => {
-                const widthPct =
-                  queueUnit === 'days'
-                    ? Math.min(100, Math.round((group.queueDays / maxQueueDays) * 100))
-                    : Math.min(100, Math.round((group.queuePrs / maxQueuePrs) * 100));
-                const isHovered = hoveredGroupId === group.id;
+              {sortedGroups.length === 0 ? (
+                <p className="py-8 text-center font-body text-body-sm text-light-on-surface-variant">
+                  Belum ada data antrean printer. Upload Tracking Report atau Python ETL JSON terlebih dahulu.
+                </p>
+              ) : (
+                sortedGroups.map((group) => {
+                  const widthPct =
+                    queueUnit === 'days'
+                      ? Math.min(100, Math.round((group.queueDays / maxQueueDays) * 100))
+                      : Math.min(100, Math.round((group.queuePrs / maxQueuePrs) * 100));
+                  const isHovered = hoveredGroupId === group.id;
 
-                return (
-                  <button
-                    key={group.id}
-                    type="button"
-                    onMouseEnter={() => setHoveredGroupId(group.id)}
-                    onMouseLeave={() => setHoveredGroupId(null)}
-                    onClick={() => setActiveSection('jadwal-target')}
-                    title={`Atur jadwal & alihkan beban ${group.name}`}
-                    className="grid grid-cols-12 items-center gap-gutter-sm text-left rounded py-0.5 hover:bg-light-surface-container-low/60 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-teal"
-                  >
-                    <span className="col-span-3 font-label text-label-lg text-light-on-surface">
-                      {group.name}
-                    </span>
-                    <div className="col-span-6 sm:col-span-7 bg-light-surface-container-low rounded-sm h-7 relative overflow-hidden">
-                      <div
-                        className={`h-full ${group.colorClass} rounded-sm transition-opacity`}
-                        style={{ width: `${widthPct}%`, opacity: isHovered ? 0.88 : 1 }}
-                      />
-                      {queueUnit === 'days' && (
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      onMouseEnter={() => setHoveredGroupId(group.id)}
+                      onMouseLeave={() => setHoveredGroupId(null)}
+                      onClick={() => setActiveSection('jadwal-target')}
+                      title={`Atur jadwal & alihkan beban ${group.name}`}
+                      className="grid grid-cols-12 items-center gap-gutter-sm text-left rounded py-0.5 hover:bg-light-surface-container-low/60 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-teal"
+                    >
+                      <span className="col-span-3 font-label text-label-lg text-light-on-surface">
+                        {group.name}
+                      </span>
+                      <div className="col-span-6 sm:col-span-7 bg-light-surface-container-low rounded-sm h-7 relative overflow-hidden">
                         <div
-                          aria-hidden="true"
-                          className="absolute top-0 bottom-0 border-l-2 border-dashed border-light-on-surface-variant/60 pointer-events-none"
-                          style={{ left: `${Math.round((CAPACITY_LIMIT_DAYS / maxQueueDays) * 100)}%` }}
+                          className={`h-full ${group.colorClass} rounded-sm transition-opacity`}
+                          style={{ width: `${widthPct}%`, opacity: isHovered ? 0.88 : 1 }}
                         />
-                      )}
-                    </div>
-                    <span className="col-span-3 sm:col-span-2 text-right font-label text-label-lg text-light-on-surface tabular-nums whitespace-nowrap">
-                      {queueUnit === 'days'
-                        ? `${group.queueDays} hr`
-                        : formatCompactJuta(group.queuePrs)}
-                    </span>
-                  </button>
-                );
-              })}
+                        {queueUnit === 'days' && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute top-0 bottom-0 border-l-2 border-dashed border-light-on-surface-variant/60 pointer-events-none"
+                            style={{ left: `${Math.round((CAPACITY_LIMIT_DAYS / maxQueueDays) * 100)}%` }}
+                          />
+                        )}
+                      </div>
+                      <span className="col-span-3 sm:col-span-2 text-right font-label text-label-lg text-light-on-surface tabular-nums whitespace-nowrap">
+                        {queueUnit === 'days'
+                          ? `${group.queueDays} hr`
+                          : formatCompactJuta(group.queuePrs)}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-gutter-xs border-t border-light-outline-variant text-light-on-surface-variant">
               <span className="font-label text-label-sm">
                 {queueUnit === 'days'
                   ? 'Basis kapasitas pabrik: 275.000 prs/hari'
-                  : 'Total antrean aktif per grup (prs)'}
+                  : 'Total sisa belum print per grup (prs)'}
               </span>
               {hoveredGroupId && (
                 <span className="font-label text-label-sm text-brand-teal tabular-nums">
@@ -406,8 +458,14 @@ export function ExecutiveDashboardView() {
 
           <footer className="border-t border-light-outline-variant pt-3">
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              <strong className="text-light-on-surface">Insight:</strong> Antrean {maxClearanceGroup.name} butuh {maxClearanceGroup.queueDays} hari kerja
-              meski tanpa order baru — pertimbangkan overtime atau pengalihan beban.
+              {sortedGroups.length > 0 ? (
+                <>
+                  <strong className="text-light-on-surface">Catatan:</strong> Sisa belum print {maxClearanceGroup.name} butuh {maxClearanceGroup.queueDays} hari kerja
+                  meski tanpa order baru — pertimbangkan overtime atau pengalihan beban.
+                </>
+              ) : (
+                'Belum ada beban cetak yang tercatat.'
+              )}
             </p>
           </footer>
         </article>
@@ -427,74 +485,94 @@ export function ExecutiveDashboardView() {
 
           {/* 14-day Vertical Bar Chart */}
           <div className="flex flex-col gap-gutter-sm py-gutter-sm">
-            <div className="relative h-44 flex items-end justify-between gap-1.5 pt-6 pb-1 border-b border-light-outline-variant">
-              {/* Target dashed line */}
-              <div
-                className="absolute left-0 right-0 border-t-2 border-dashed border-light-on-surface-variant pointer-events-none z-10"
-                style={{ bottom: `${targetLinePct}%` }}
-              >
-                <span className="font-label text-label-sm text-light-on-surface bg-light-surface-container-lowest px-1 -mt-5 inline-block">
-                  Target 275 rb prs
-                </span>
+            {dailyOutputs.length === 0 ? (
+              <div className="h-44 flex items-center justify-center border-b border-light-outline-variant">
+                <p className="font-body text-body-sm text-light-on-surface-variant text-center">
+                  Belum ada data output harian. Upload laporan Daily Output di menu Update Data.
+                </p>
               </div>
+            ) : (
+              <>
+                <div className="relative h-44 flex items-end justify-between gap-1.5 pt-6 pb-1 border-b border-light-outline-variant">
+                  {/* Target dashed line */}
+                  <div
+                    className="absolute left-0 right-0 border-t-2 border-dashed border-light-on-surface-variant pointer-events-none z-10"
+                    style={{ bottom: `${targetLinePct}%` }}
+                  >
+                    <span className="font-label text-label-sm text-light-on-surface bg-light-surface-container-lowest px-1 -mt-5 inline-block">
+                      Target {formatCompactJuta(DAILY_CAPACITY_TARGET_PRS)} prs
+                    </span>
+                  </div>
 
-              {dailyOutputs.map((day, idx) => {
-                const heightPct = Math.min(98, Math.max(12, Math.round((day.outputPrs / maxOutputScale) * 100)));
-                const barColor = day.isPartial
-                  ? 'bg-chart-normal opacity-60'
-                  : day.outputPrs >= day.targetPrs
-                  ? 'bg-chart-safe'
-                  : 'bg-chart-warning';
-                const isHovered = hoveredDayIndex === idx;
+                  {dailyOutputs.map((day, idx) => {
+                    const heightPct = Math.min(98, Math.max(12, Math.round((day.outputPrs / maxOutputScale) * 100)));
+                    const barColor = day.isPartial
+                      ? 'bg-chart-normal opacity-60'
+                      : day.outputPrs >= day.targetPrs
+                      ? 'bg-chart-safe'
+                      : 'bg-chart-warning';
+                    const isHovered = hoveredDayIndex === idx;
 
-                return (
-                  <button
-                    key={day.isoDate}
-                    type="button"
-                    onMouseEnter={() => setHoveredDayIndex(idx)}
-                    onMouseLeave={() => setHoveredDayIndex(null)}
-                    onFocus={() => setHoveredDayIndex(idx)}
-                    onBlur={() => setHoveredDayIndex(null)}
-                    onClick={() => setActiveSection('output-harian')}
-                    aria-label={`${day.dateLabel}: ${formatIndonesianNumber(day.outputPrs)} prs`}
-                    className={`flex-1 ${barColor} rounded-t-sm transition-opacity relative focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-teal ${
-                      isHovered ? 'ring-2 ring-brand-teal ring-offset-1' : ''
-                    }`}
-                    style={{ height: `${heightPct}%` }}
-                  />
-                );
-              })}
-            </div>
-
-            <div className="flex items-center justify-between text-light-on-surface-variant min-h-[20px]">
-              {hoveredDayIndex !== null ? (
-                <div className="w-full flex flex-wrap items-center justify-between gap-2 text-light-on-surface">
-                  <span className="font-label text-label-sm tabular-nums">
-                    {dailyOutputs[hoveredDayIndex].dateLabel}:{' '}
-                    <strong>{formatIndonesianNumber(dailyOutputs[hoveredDayIndex].outputPrs)} prs</strong> (
-                    {Math.round(
-                      (dailyOutputs[hoveredDayIndex].outputPrs / dailyOutputs[hoveredDayIndex].targetPrs) * 100
-                    )}
-                    %{dailyOutputs[hoveredDayIndex].isPartial ? ' · berjalan' : ''})
-                  </span>
-                  <span className="font-body text-body-sm text-light-on-surface-variant truncate max-w-xs">
-                    {dailyOutputs[hoveredDayIndex].note}
-                  </span>
+                    return (
+                      <button
+                        key={day.isoDate}
+                        type="button"
+                        onMouseEnter={() => setHoveredDayIndex(idx)}
+                        onMouseLeave={() => setHoveredDayIndex(null)}
+                        onFocus={() => setHoveredDayIndex(idx)}
+                        onBlur={() => setHoveredDayIndex(null)}
+                        onClick={() => setActiveSection('output-harian')}
+                        aria-label={`${day.dateLabel}: ${formatIndonesianNumber(day.outputPrs)} prs`}
+                        className={`flex-1 ${barColor} rounded-t-sm transition-opacity relative focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-teal ${
+                          isHovered ? 'ring-2 ring-brand-teal ring-offset-1' : ''
+                        }`}
+                        style={{ height: `${heightPct}%` }}
+                      />
+                    );
+                  })}
                 </div>
-              ) : (
-                <>
-                  <span className="font-label text-label-sm">24 Nov</span>
-                  <span className="font-label text-label-sm">01 Des</span>
-                  <span className="font-label text-label-sm">Hari ini (07 Des)</span>
-                </>
-              )}
-            </div>
+
+                <div className="flex items-center justify-between text-light-on-surface-variant min-h-[20px]">
+                  {hoveredDayIndex !== null && dailyOutputs[hoveredDayIndex] ? (
+                    <div className="w-full flex flex-wrap items-center justify-between gap-2 text-light-on-surface">
+                      <span className="font-label text-label-sm tabular-nums">
+                        {dailyOutputs[hoveredDayIndex].dateLabel}:{' '}
+                        <strong>{formatIndonesianNumber(dailyOutputs[hoveredDayIndex].outputPrs)} prs</strong> (
+                        {Math.round(
+                          (dailyOutputs[hoveredDayIndex].outputPrs / Math.max(1, dailyOutputs[hoveredDayIndex].targetPrs)) * 100
+                        )}
+                        %{dailyOutputs[hoveredDayIndex].isPartial ? ' · berjalan' : ''})
+                      </span>
+                      <span className="font-body text-body-sm text-light-on-surface-variant truncate max-w-xs">
+                        {dailyOutputs[hoveredDayIndex].note}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="font-label text-label-sm">{dailyOutputs[0]?.dateLabel ?? '-'}</span>
+                      <span className="font-label text-label-sm">
+                        {dailyOutputs[Math.floor(dailyOutputs.length / 2)]?.dateLabel ?? '-'}
+                      </span>
+                      <span className="font-label text-label-sm">
+                        Terakhir ({dailyOutputs[dailyOutputs.length - 1]?.dateLabel ?? '-'})
+                      </span>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           <footer className="border-t border-light-outline-variant pt-3">
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              <strong className="text-light-on-surface">Catatan:</strong> {daysMetTarget} dari {fullDays.length} hari penuh mencapai target; penurunan
-              output umumnya terjadi saat ganti roll material.
+              {fullDays.length > 0 ? (
+                <>
+                  <strong className="text-light-on-surface">Catatan:</strong> {daysMetTarget} dari {fullDays.length} hari penuh mencapai target; penurunan
+                  output umumnya terjadi saat ganti roll material.
+                </>
+              ) : (
+                'Menunggu upload data output harian.'
+              )}
             </p>
           </footer>
         </article>
@@ -615,39 +693,57 @@ export function ExecutiveDashboardView() {
                     <th className="py-2 pr-3">Item Code</th>
                     <th className="py-2 px-3">Kategori</th>
                     <th className="py-2 px-3">Grup Printer</th>
+                    <th className="py-2 px-3">PIC Seharusnya</th>
                     <th className="py-2 px-3 text-right">Jumlah PO</th>
                     <th className="py-2 px-3 text-right">Sisa Qty (pcs)</th>
                     <th className="py-2 pl-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-                  {itemCodeSummary.map((row) => (
-                    <tr key={`${row.category}-${row.itemCode}-${row.printerGroup}`} className="hover:bg-light-surface-container-low/50">
-                      <td className="py-2 pr-3 font-mono-num font-medium text-light-on-surface tabular-nums">
-                        {row.itemCode}
-                      </td>
-                      <td className="py-2 px-3 text-light-on-surface">{row.category}</td>
-                      <td className="py-2 px-3 text-light-on-surface-variant">
-                        {row.printerGroup}
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono-num tabular-nums">{row.poCount} PO</td>
-                      <td className="py-2 px-3 text-right font-mono-num tabular-nums font-semibold text-light-on-surface">
-                        {formatIndonesianNumber(row.qtyPrs)}
-                      </td>
-                      <td className="py-2 pl-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLabelCategoryFilter(row.category);
-                            setActiveSection('tracking');
-                          }}
-                          className="font-label text-label-sm text-brand-teal hover:underline whitespace-nowrap"
-                        >
-                          Buka PO
-                        </button>
+                  {itemCodeSummary.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-light-on-surface-variant">
+                        Belum ada item label berstatus Not ready.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    itemCodeSummary.map((row) => {
+                    const eligiblePicNames =
+                      pics
+                        .filter((p) => p.primaryGroup === row.printerGroup)
+                        .map((p) => p.name)
+                        .join(', ') || `Grup ${row.printerGroup}`;
+                    return (
+                      <tr key={`${row.category}-${row.itemCode}-${row.printerGroup}`} className="hover:bg-light-surface-container-low/50">
+                        <td className="py-2 pr-3 font-mono-num font-medium text-light-on-surface tabular-nums">
+                          {row.itemCode}
+                        </td>
+                        <td className="py-2 px-3 text-light-on-surface">{row.category}</td>
+                        <td className="py-2 px-3 text-light-on-surface-variant">
+                          {row.printerGroup}
+                        </td>
+                        <td className="py-2 px-3 text-light-on-surface">
+                          {eligiblePicNames}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono-num tabular-nums">{row.poCount} PO</td>
+                        <td className="py-2 px-3 text-right font-mono-num tabular-nums font-semibold text-light-on-surface">
+                          {formatIndonesianNumber(row.qtyPrs)}
+                        </td>
+                        <td className="py-2 pl-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLabelCategoryFilter(row.category);
+                              setActiveSection('tracking');
+                            }}
+                            className="font-label text-label-sm text-brand-teal hover:underline whitespace-nowrap"
+                          >
+                            Buka PO
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  }))}
                 </tbody>
               </table>
             </div>

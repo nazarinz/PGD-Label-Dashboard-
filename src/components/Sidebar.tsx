@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useControlSystem } from '../context/ControlSystemContext';
 import { NavSectionId } from '../types';
+import { PriorityBasisToggle } from './PriorityBasisToggle';
 
 interface NavItem {
   id: NavSectionId;
@@ -9,12 +10,20 @@ interface NavItem {
 }
 
 export function Sidebar() {
-  const { activeSection, setActiveSection, urgentItemCount } = useControlSystem();
+  const {
+    activeSection,
+    setActiveSection,
+    urgentItemCount,
+    sheetConfig,
+    hasUnsyncedSheetChanges,
+    hasSheetsAccessToken,
+    requestSaveToSpreadsheet,
+  } = useControlSystem();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const manajemenItems: NavItem[] = [
     { id: 'executive-dashboard', label: 'Executive Dashboard' },
-    { id: 'radar-risiko', label: 'Radar Risiko' },
+    { id: 'radar-risiko', label: 'Risk Monitoring' },
     { id: 'evaluasi-performa', label: 'Evaluasi Performa' },
   ];
 
@@ -97,6 +106,11 @@ export function Sidebar() {
           </button>
         </div>
 
+        {/* Patokan Tanggal Prioritas Switcher (PODD / LPD) */}
+        <div className={`${mobileMenuOpen ? 'block' : 'hidden'} lg:block pb-3 border-b border-light-outline-variant`}>
+          <PriorityBasisToggle fullWidth compact label="Patokan" />
+        </div>
+
         {/* Navigation Groups */}
         <nav
           aria-label="Navigasi utama"
@@ -125,8 +139,52 @@ export function Sidebar() {
         </nav>
       </div>
 
-      {/* Mode Switcher to PIC */}
-      <div className={`${mobileMenuOpen ? 'block' : 'hidden'} lg:block pt-4 border-t border-light-outline-variant mt-4 lg:mt-0`}>
+      {/* Google Sheets Quick Status + Mode Switcher to PIC */}
+      <div className={`${mobileMenuOpen ? 'flex' : 'hidden'} lg:flex flex-col gap-2.5 pt-4 border-t border-light-outline-variant mt-4 lg:mt-0`}>
+        <div className="rounded-md border border-light-outline-variant bg-light-surface px-2.5 py-2 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => handleSelect('data-update')}
+            className="min-w-0 flex-1 text-left"
+          >
+            <span className="font-label text-[10px] uppercase tracking-wide text-light-on-surface-variant block">
+              Google Sheets
+            </span>
+            <span
+              className={`font-body text-[12px] font-semibold truncate block ${
+                sheetConfig
+                  ? hasUnsyncedSheetChanges
+                    ? 'text-status-warning'
+                    : 'text-status-safe'
+                  : 'text-light-on-surface-variant'
+              }`}
+            >
+              {sheetConfig
+                ? hasUnsyncedSheetChanges
+                  ? 'Perlu simpan ke Sheets'
+                  : sheetConfig.spreadsheetTitle
+                : 'Belum terhubung'}
+            </span>
+          </button>
+          {sheetConfig && hasSheetsAccessToken ? (
+            <button
+              type="button"
+              onClick={() => requestSaveToSpreadsheet('Simpan data dashboard saat ini ke Google Sheets?')}
+              className="px-2 py-1 rounded bg-light-surface-container-low hover:bg-light-surface-container text-brand-teal font-label text-[11px] font-semibold shrink-0"
+            >
+              Simpan
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleSelect('data-update')}
+              className="px-2 py-1 rounded bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface font-label text-[11px] font-semibold shrink-0"
+            >
+              Atur
+            </button>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={() => handleSelect('mode-pic')}

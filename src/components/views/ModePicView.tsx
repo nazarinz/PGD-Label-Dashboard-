@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useControlSystem } from '../../context/ControlSystemContext';
 import { formatIndonesianNumber, TODAY_LABEL } from '../../data/initialData';
+import { formatBuyerDisplay } from '../../utils/buyerFormat';
+import { PriorityBasisToggle } from '../PriorityBasisToggle';
 
 export function ModePicView() {
   const {
@@ -8,6 +10,7 @@ export function ModePicView() {
     selectedPicId,
     setSelectedPicId,
     orders,
+    priorityBasisLabel,
     setActiveSection,
     logOrderProgress,
     markOrderCompleted,
@@ -21,11 +24,59 @@ export function ModePicView() {
   const [blockerNote, setBlockerNote] = useState<string>('');
 
   const activePic = pics.find((p) => p.id === selectedPicId) ?? pics[0];
+
+  if (!activePic) {
+    return (
+      <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
+        <header className="bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
+          <div>
+            <h1 className="font-headline text-headline-md text-light-on-surface">Mode PIC · Lantai Produksi</h1>
+            <p className="font-body text-body-sm text-light-on-surface-variant">{TODAY_LABEL}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveSection('executive-dashboard')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded bg-light-surface-container-low hover:bg-light-surface-container border border-light-outline-variant font-label text-label-lg text-light-on-surface min-h-[44px]"
+          >
+            Kembali ke Dashboard
+          </button>
+        </header>
+        <main className="flex-1 max-w-3xl w-full mx-auto p-gutter-lg flex items-center justify-center">
+          <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center flex flex-col items-center gap-3 w-full">
+            <h2 className="font-headline text-headline-md text-light-on-surface">Belum ada data PIC &amp; order</h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant max-w-md">
+              Upload laporan Printer &amp; Material atau file JSON hasil Python ETL di menu Update Data terlebih dahulu.
+            </p>
+            <button
+              type="button"
+              onClick={() => setActiveSection('data-update')}
+              className="mt-1 px-4 py-2.5 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90"
+            >
+              Upload Data Sekarang
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   const picOrders = orders
-    .filter((o) => o.assignedPicId === activePic.id && o.status !== 'Selesai')
+    .filter((o) => {
+      if (o.status === 'Selesai') return false;
+      if (o.assignedPicId === activePic.id) return true;
+      return (o.labelBreakdown ?? []).some((b) => {
+        if (b.status !== 'Not ready') return false;
+        if (b.assignedPicId) return b.assignedPicId === activePic.id;
+        const groupPics = pics.filter((p) => p.primaryGroup === b.printerGroup);
+        return groupPics.length === 1 && groupPics[0].id === activePic.id;
+      });
+    })
     .sort((a, b) => a.daysDelta - b.daysDelta);
 
-  const shiftPct = Math.min(100, Math.round((activePic.todayOutputPrs / activePic.dailyTargetPrs) * 100));
+  const shiftPct = Math.min(
+    100,
+    Math.round((activePic.todayOutputPrs / Math.max(1, activePic.dailyTargetPrs)) * 100)
+  );
 
   const handleReportBlocker = (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,6 +98,7 @@ export function ModePicView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-gutter-sm">
+          <PriorityBasisToggle compact />
           <label className="flex items-center gap-2">
             <span className="font-label text-label-sm text-light-on-surface-variant">Operator:</span>
             <select
@@ -97,7 +149,7 @@ export function ModePicView() {
         </section>
 
         {/* Prioritized Job Queue Cards (Large Touch Targets & PIC Typography) */}
-        <section aria-label="Antrean Tugas Operator" className="flex flex-col gap-gutter-md">
+        <section aria-label="Daftar Belum Print Operator" className="flex flex-col gap-gutter-md">
           {picOrders.length === 0 ? (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center">
               <p className="font-headline text-headline-md text-light-on-surface">
@@ -114,6 +166,14 @@ export function ModePicView() {
               const customVal = customInputs[ord.id] ?? '';
               const activeBreakdown = (ord.labelBreakdown ?? []).filter((b) => b.status !== 'NO NEED');
               const notReadyCount = activeBreakdown.filter((b) => b.status === 'Not ready').length;
+              const ownNotReadyComps = activeBreakdown.filter(
+                (b) => b.status === 'Not ready' && b.printerGroup === activePic.primaryGroup
+              );
+              const otherGroupNotReadyComps = activeBreakdown.filter(
+                (b) => b.status === 'Not ready' && b.printerGroup !== activePic.primaryGroup
+              );
+              const canOperateOrder =
+                ord.printerGroup === activePic.primaryGroup || ownNotReadyComps.length > 0;
               const readyCount = activeBreakdown.filter(
                 (b) => b.status === 'Printed' || b.status === 'Supplier'
               ).length;
@@ -137,19 +197,22 @@ export function ModePicView() {
                           }
                         >
                           {ord.daysDelta < 0
-                            ? `Lewat PODD ${Math.abs(ord.daysDelta)} hari`
-                            : `PODD ${ord.daysDelta} hari lagi`}
+                            ? `Lewat ${priorityBasisLabel} ${Math.abs(ord.daysDelta)} hari`
+                            : `${priorityBasisLabel} ${ord.daysDelta} hari lagi`}
+                          {ord.priorityDate ? ` (${ord.priorityDate})` : ''}
                         </span>
                         {ord.csReady === 'N' && (
                           <span className="text-status-warning"> · Pending CS = Y</span>
                         )}
                       </p>
                       <h2 className="font-pic text-pic-item text-light-on-surface">
-                        {ord.buyer} — {ord.modelName ?? ord.labelType}
+                        {formatBuyerDisplay(ord)} — {ord.modelName ?? ord.labelType}
                       </h2>
                       <p className="font-body text-body-md text-light-on-surface-variant tabular-nums">
                         PO {ord.poNumber} · SO {ord.soNumber} · Style {ord.styleCode}
                         {ord.line ? ` · Line ${ord.line}` : ''} · Material {ord.materialCode}
+                        {ord.gpsCustNo ? ` · GPS ${ord.gpsCustNo}` : ''}
+                        {ord.siCode ? ` · SI ${ord.siCode}` : ''}
                       </p>
                     </div>
 
@@ -176,41 +239,75 @@ export function ModePicView() {
                         </span>
                       </div>
                       <div className="divide-y divide-light-outline-variant">
-                        {activeBreakdown.map((comp) => (
-                          <div
-                            key={comp.category}
-                            className="py-2 flex flex-wrap items-center justify-between gap-3"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <span className="font-label text-label-sm text-light-on-surface-variant">
-                                {comp.category}
-                              </span>
-                              <span className="mx-2 text-light-on-surface-variant">·</span>
-                              <span className="font-label text-label-lg text-light-on-surface tabular-nums">
-                                {comp.itemCode}
-                              </span>
-                              <span className="ml-2 text-xs text-light-on-surface-variant tabular-nums">
-                                {comp.status === 'Not ready'
-                                  ? `${formatIndonesianNumber(comp.qtyPrs)} pcs · Not ready`
-                                  : `${comp.status}${comp.printDate ? ` (${comp.printDate})` : ''}`}
-                              </span>
+                        {activeBreakdown.map((comp) => {
+                          const compEligiblePics = pics.filter(
+                            (p) => p.primaryGroup === comp.printerGroup
+                          );
+                          const compAssignedPic = comp.assignedPicId
+                            ? pics.find((p) => p.id === comp.assignedPicId)
+                            : compEligiblePics.length === 1
+                            ? compEligiblePics[0]
+                            : undefined;
+                          const ownerLabel =
+                            compAssignedPic?.name ??
+                            (compEligiblePics.map((p) => p.name).join(' / ') || comp.printerGroup);
+                          const isOwnGroup = comp.printerGroup === activePic.primaryGroup;
+                          const isAssignedOtherPic = Boolean(
+                            comp.assignedPicId && comp.assignedPicId !== activePic.id
+                          );
+                          const canPrintComp =
+                            comp.status === 'Not ready' && isOwnGroup && !isAssignedOtherPic;
+
+                          return (
+                            <div
+                              key={comp.category}
+                              className="py-2 flex flex-wrap items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="font-label text-label-sm text-light-on-surface-variant">
+                                  {comp.category}
+                                </span>
+                                <span className="mx-2 text-light-on-surface-variant">·</span>
+                                <span className="font-label text-label-lg text-light-on-surface tabular-nums">
+                                  {comp.itemCode}
+                                </span>
+                                <span className="ml-2 text-xs text-light-on-surface-variant tabular-nums">
+                                  {comp.printerGroup} · PIC: {ownerLabel} ·{' '}
+                                  {comp.status === 'Not ready'
+                                    ? `${formatIndonesianNumber(comp.qtyPrs)} pcs · Not ready`
+                                    : `${comp.status}${comp.printDate ? ` (${comp.printDate})` : ''}`}
+                                </span>
+                              </div>
+                              {comp.status === 'Not ready' ? (
+                                canPrintComp ? (
+                                  <button
+                                    type="button"
+                                    disabled={ord.csReady === 'N'}
+                                    onClick={() =>
+                                      markLabelComponentPrinted(ord.id, comp.category, activePic.id)
+                                    }
+                                    className="px-3 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-sm min-h-[40px] shrink-0 hover:opacity-90 disabled:opacity-40"
+                                  >
+                                    Selesai Print
+                                  </button>
+                                ) : (
+                                  <span
+                                    className="font-label text-label-sm text-light-on-surface-variant shrink-0"
+                                    title={`Label ini hanya dapat dicetak oleh PIC ${comp.printerGroup}`}
+                                  >
+                                    {!isOwnGroup
+                                      ? `Khusus ${comp.printerGroup} (${ownerLabel})`
+                                      : `Tugas ${ownerLabel}`}
+                                  </span>
+                                )
+                              ) : (
+                                <span className="font-label text-label-sm text-status-safe shrink-0">
+                                  Siap
+                                </span>
+                              )}
                             </div>
-                            {comp.status === 'Not ready' ? (
-                              <button
-                                type="button"
-                                disabled={ord.csReady === 'N'}
-                                onClick={() => markLabelComponentPrinted(ord.id, comp.category)}
-                                className="px-3 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-sm min-h-[40px] shrink-0 hover:opacity-90 disabled:opacity-40"
-                              >
-                                Selesai Print
-                              </button>
-                            ) : (
-                              <span className="font-label text-label-sm text-status-safe shrink-0">
-                                Siap
-                              </span>
-                            )}
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -220,7 +317,7 @@ export function ModePicView() {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={ord.csReady === 'N'}
+                        disabled={ord.csReady === 'N' || !canOperateOrder}
                         onClick={() => logOrderProgress(ord.id, Math.min(5000, remaining), activePic.id)}
                         className="px-4 py-2.5 rounded border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-lg text-light-on-surface min-h-[44px] disabled:opacity-40"
                       >
@@ -228,7 +325,7 @@ export function ModePicView() {
                       </button>
                       <button
                         type="button"
-                        disabled={ord.csReady === 'N'}
+                        disabled={ord.csReady === 'N' || !canOperateOrder}
                         onClick={() => logOrderProgress(ord.id, Math.min(10000, remaining), activePic.id)}
                         className="px-4 py-2.5 rounded border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-lg text-light-on-surface min-h-[44px] disabled:opacity-40"
                       >
@@ -246,7 +343,7 @@ export function ModePicView() {
                         />
                         <button
                           type="button"
-                          disabled={ord.csReady === 'N' || !Number(customVal)}
+                          disabled={ord.csReady === 'N' || !canOperateOrder || !Number(customVal)}
                           onClick={() => {
                             const val = Number(customVal);
                             if (val > 0) {
@@ -271,11 +368,17 @@ export function ModePicView() {
                       </button>
                       <button
                         type="button"
-                        disabled={ord.csReady === 'N'}
-                        onClick={() => markOrderCompleted(ord.id)}
+                        disabled={
+                          ord.csReady === 'N' ||
+                          !canOperateOrder ||
+                          (ownNotReadyComps.length === 0 && notReadyCount > 0)
+                        }
+                        onClick={() => markOrderCompleted(ord.id, activePic.id)}
                         className="px-5 py-2.5 rounded bg-brand-teal text-on-brand-teal hover:opacity-90 font-label text-label-lg min-h-[44px] disabled:opacity-40"
                       >
-                        Tandai Selesai
+                        {otherGroupNotReadyComps.length > 0 && ownNotReadyComps.length > 0
+                          ? `Selesai (${activePic.primaryGroup})`
+                          : 'Tandai Selesai'}
                       </button>
                     </div>
                   </div>

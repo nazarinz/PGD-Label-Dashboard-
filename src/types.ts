@@ -17,6 +17,8 @@ export type PrinterGroupId = 'ADTP' | 'Snap 700' | 'Snap 500' | 'RFID';
 
 export type OrderUrgency = 'lewat-podd' | 'kritis' | 'mepet' | 'aman';
 
+export type PriorityDateBasis = 'podd' | 'lpd';
+
 export type OrderStatus = 'Antre' | 'Proses Cetak' | 'Hambatan CS' | 'Hambatan Material' | 'Selesai';
 
 export type LabelCategoryKey =
@@ -33,9 +35,12 @@ export interface LabelBreakdownItem {
   category: LabelCategoryKey;
   itemCode: string;
   status: LabelComponentStatus;
+  parityCode?: 'N' | 'D' | 'P' | 'B' | 'A';
   printDate?: string;
   printerGroup: PrinterGroupId;
   qtyPrs: number;
+  rawStatus?: string;
+  assignedPicId?: string | null;
 }
 
 export interface TrackingOrder {
@@ -46,19 +51,23 @@ export interface TrackingOrder {
   modelName?: string;
   articleNo?: string;
   buyer: string;
+  gpsCustNo?: string;
+  siCode?: string;
   styleCode: string;
   labelType: string;
   printerGroup: PrinterGroupId;
   qtyPrs: number;
   printedPrs: number;
   poddDate: string; // YYYY-MM-DD
+  rawPoddDate?: string; // Preserved base PODD YYYY-MM-DD when switching basis
   lpdDate?: string;
+  priorityDate?: string; // Active target date (PODD or LPD) YYYY-MM-DD
   psddDate?: string;
   cuttingDate?: string;
   assemblyDate?: string;
   rfidType?: 'RFID' | 'Non-RFID';
   deadlineLabelDate: string; // YYYY-MM-DD
-  daysDelta: number; // negative = lewat PODD, 0..7 = mepet
+  daysDelta: number; // negative = lewat target, 0..7 = mepet
   urgency: OrderUrgency;
   csReady: 'Y' | 'N';
   isSpecialLabel: boolean;
@@ -101,7 +110,7 @@ export interface MaterialStock {
   category: 'Ribbon' | 'Woven & Satin' | 'Sticker & Thermal' | 'RFID Inlay' | 'Hangtag';
   printerGroup: PrinterGroupId | 'Semua';
   stockQty: number;
-  unit: 'roll' | 'lembar' | 'pcs';
+  unit: 'roll' | 'lembar' | 'pcs' | 'prs';
   dailyBurn: number;
   daysRemaining: number;
   incomingPo?: string;
@@ -141,4 +150,22 @@ export interface DashboardBaselineAdjustments {
   isDataStale: boolean;
   onTimePoddPct: number;
   activeTrackingRows: number;
+  hasUploadedLiveTracking?: boolean;
+  priorityDateBasis?: PriorityDateBasis;
+}
+
+export interface ValidationIssue {
+  level: 'error' | 'warning' | 'info';
+  message: string;
+}
+
+export interface PythonDashboardBundle {
+  generatedAt?: string;
+  orders: TrackingOrder[];
+  printerGroups?: PrinterGroupSummary[];
+  dailyOutputs?: DailyOutputRecord[];
+  materials?: MaterialStock[];
+  pics?: PicOperator[];
+  adjustments?: DashboardBaselineAdjustments;
+  validationIssues?: ValidationIssue[];
 }

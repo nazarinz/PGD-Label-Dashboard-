@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CAPACITY_LIMIT_DAYS,
   DAILY_CAPACITY_TARGET_PRS,
+  DEFAULT_PRINTER_GROUP_SPECS,
   INITIAL_ADJUSTMENTS,
   INITIAL_DAILY_OUTPUTS,
   INITIAL_MATERIALS,
@@ -10,6 +11,25 @@ import {
   INITIAL_PRINTER_GROUPS,
   INITIAL_UPLOAD_HISTORY,
 } from '../data/initialData';
+import { User } from 'firebase/auth';
+import {
+  getAccessToken,
+  googleLogout,
+  googleSignIn,
+  initGoogleAuth,
+  refreshGoogleAccessToken,
+} from '../lib/googleAuth';
+import {
+  createLabelControlSpreadsheet,
+  extractSpreadsheetId,
+  fetchSpreadsheetMetadata,
+  loadSavedSheetConfig,
+  loadStateFromSpreadsheet,
+  saveSheetConfig,
+  saveStateToSpreadsheet,
+  SheetConfig,
+  SheetsApiError,
+} from '../services/sheetsSync';
 import {
   DailyOutputRecord,
   DashboardBaselineAdjustments,
@@ -19,11 +39,21 @@ import {
   PicOperator,
   PrinterGroupId,
   PrinterGroupSummary,
+  PriorityDateBasis,
+  PythonDashboardBundle,
   TrackingOrder,
   UploadHistoryItem,
 } from '../types';
+import {
+  ParsedDailyOutputResult,
+  ParsedPrinterMaterialResult,
+  ParsedTrackingResult,
+  projectOrderForPriorityBasis,
+} from '../utils/trackingParser';
 
-const STORAGE_KEY = 'label_print_control_state_v1';
+const STORAGE_KEY = 'label_print_control_state_v2';
+const ORDERS_STORAGE_KEY = 'label_print_control_orders_v2';
+const LEGACY_STORAGE_KEYS = ['label_print_control_state_v1', 'label_print_control_orders_v1'];
 
 interface PersistedState {
   orders: TrackingOrder[];
@@ -33,6 +63,7 @@ interface PersistedState {
   pics: PicOperator[];
   uploadHistory: UploadHistoryItem[];
   adjustments: DashboardBaselineAdjustments;
+  priorityDateBasis: PriorityDateBasis;
 }
 
 interface ToastMessage {
@@ -40,6 +71,11 @@ interface ToastMessage {
   text: string;
   tone: 'success' | 'warning' | 'info';
 }
+
+export type PendingSheetAction =
+  | { kind: 'create-sheet'; title: string }
+  | { kind: 'save-sheet'; reason?: string }
+  | { kind: 'load-sheet'; spreadsheetId: string; spreadsheetTitle: string };
 
 interface ControlSystemContextValue extends PersistedState {
   activeSection: NavSectionId;
@@ -51,7 +87,26 @@ interface ControlSystemContextValue extends PersistedState {
   toast: ToastMessage | null;
   dismissToast: () => void;
   showToast: (text: string, tone?: 'success' | 'warning' | 'info') => void;
+  // Google Sheets sync state & actions
+  googleUser: User | null;
+  hasSheetsAccessToken: boolean;
+  sheetConfig: SheetConfig | null;
+  hasUnsyncedSheetChanges: boolean;
+  isSheetsBusy: boolean;
+  pendingSheetConfirmation: PendingSheetAction | null;
+  signInWithGoogle: () => Promise<void>;
+  signOutGoogle: () => Promise<void>;
+  connectExistingSpreadsheet: (urlOrId: string) => Promise<boolean>;
+  disconnectSpreadsheet: () => void;
+  requestCreateSpreadsheet: (title?: string) => void;
+  requestSaveToSpreadsheet: (reason?: string) => void;
+  requestLoadFromSpreadsheet: () => Promise<void>;
+  confirmPendingSheetAction: () => Promise<void>;
+  cancelPendingSheetAction: () => void;
   // Derived executive metrics
+  priorityBasisLabel: 'PODD' | 'LPD';
+  setPriorityDateBasis: (basis: PriorityDateBasis) => void;
+  effectiveOnTimePct: number;
   urgentItemCount: number;
   urgentTotalPrs: number;
   csBlockedCount: number;
@@ -63,9 +118,10 @@ interface ControlSystemContextValue extends PersistedState {
   yesterdayAchievementPct: number;
   // Actions
   assignPicToOrder: (orderId: string, picId: string) => void;
+  assignPicToLabelComponent: (orderId: string, category: LabelCategoryKey, picId: string) => void;
   logOrderProgress: (orderId: string, addedPrs: number, picId?: string) => void;
-  markOrderCompleted: (orderId: string) => void;
-  markLabelComponentPrinted: (orderId: string, category: LabelCategoryKey) => void;
+  markOrderCompleted: (orderId: string, actingPicId?: string) => void;
+  markLabelComponentPrinted: (orderId: string, category: LabelCategoryKey, actingPicId?: string) => void;
   escalateOrResolveCs: (orderId: string, action: 'approve' | 'escalate') => void;
   flagOrderHambatan: (orderId: string, type: 'Hambatan CS' | 'Hambatan Material', note: string) => void;
   requestMaterialRestock: (materialCode: string) => void;
@@ -73,41 +129,92 @@ interface ControlSystemContextValue extends PersistedState {
   reallocateGroupCapacity: (fromGroup: PrinterGroupId, toGroup: PrinterGroupId, amountPrs: number) => void;
   addDailyOutputEntry: (group: PrinterGroupId, addedPrs: number, downtimeMinutes: number, note: string) => void;
   updateDailyLossReason: (isoDate: string, targetType: 'pic' | 'group', targetId: string, reason: string) => void;
+  importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult) => Promise<void>;
+  importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult) => Promise<void>;
+  importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult) => Promise<void>;
+  importPythonBundle: (filename: string, bundle: PythonDashboardBundle) => Promise<void>;
   uploadTrackingReport: (filename: string, rowCount: number) => void;
   resetAllData: () => void;
 }
 
 const ControlSystemContext = createContext<ControlSystemContextValue | null>(null);
 
+function formatShortDateId(date: Date): string {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'];
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mmm = months[date.getMonth()] ?? 'Des';
+  return `${dd} ${mmm}`;
+}
+
+function formatUploadTimestampId(date: Date): string {
+  const short = formatShortDateId(date);
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  return `${short} ${date.getFullYear()} · ${hh}:${min} WIB`;
+}
+
+function enrichOrderWithDefaultPics(o: TrackingOrder, picPool: PicOperator[]): TrackingOrder {
+  const eligibleForOrder = picPool.filter((p) => p.primaryGroup === o.printerGroup);
+  const defaultOrderPic =
+    o.assignedPicId && eligibleForOrder.some((p) => p.id === o.assignedPicId)
+      ? o.assignedPicId
+      : eligibleForOrder.length === 1
+      ? eligibleForOrder[0].id
+      : null;
+  return {
+    ...o,
+    assignedPicId: defaultOrderPic,
+    labelBreakdown: (o.labelBreakdown ?? []).map((item) => {
+      if (item.status === 'NO NEED') return { ...item, assignedPicId: null };
+      const eligibleForComp = picPool.filter((p) => p.primaryGroup === item.printerGroup);
+      const validExisting =
+        item.assignedPicId && eligibleForComp.some((p) => p.id === item.assignedPicId)
+          ? item.assignedPicId
+          : eligibleForComp.length === 1
+          ? eligibleForComp[0].id
+          : null;
+      return { ...item, assignedPicId: validExisting };
+    }),
+  };
+}
+
 function loadInitialState(): PersistedState {
   try {
+    LEGACY_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
     const raw = localStorage.getItem(STORAGE_KEY);
+    const rawOrders = localStorage.getItem(ORDERS_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as PersistedState;
-      if (parsed.orders && parsed.printerGroups && parsed.materials) {
-        const existingIds = new Set(parsed.orders.map((o) => o.id));
-        const mergedOrders = [
-          ...parsed.orders.map((o) => {
-            const seed = INITIAL_ORDERS.find((s) => s.id === o.id);
-            return {
-              ...seed,
-              ...o,
-              labelBreakdown: o.labelBreakdown ?? seed?.labelBreakdown ?? [],
-            };
-          }),
-          ...INITIAL_ORDERS.filter((s) => !existingIds.has(s.id)),
-        ];
-        return {
-          ...parsed,
-          orders: mergedOrders,
-          dailyOutputs: parsed.dailyOutputs.map((d, idx) => ({
-            ...d,
-            byPic: d.byPic ?? INITIAL_DAILY_OUTPUTS[idx]?.byPic,
-            lossReasonsByGroup: d.lossReasonsByGroup ?? INITIAL_DAILY_OUTPUTS[idx]?.lossReasonsByGroup ?? {},
-            lossReasonsByPic: d.lossReasonsByPic ?? INITIAL_DAILY_OUTPUTS[idx]?.lossReasonsByPic ?? {},
-          })),
-        };
+      const parsed = JSON.parse(raw) as Partial<PersistedState>;
+      let loadedOrders: TrackingOrder[] = parsed.orders ?? INITIAL_ORDERS;
+      if (rawOrders) {
+        try {
+          const parsedOrders = JSON.parse(rawOrders) as TrackingOrder[];
+          if (Array.isArray(parsedOrders)) {
+            loadedOrders = parsedOrders;
+          }
+        } catch {
+          // fallback to parsed.orders
+        }
       }
+
+      return {
+        orders: loadedOrders,
+        printerGroups: parsed.printerGroups ?? INITIAL_PRINTER_GROUPS,
+        dailyOutputs: (parsed.dailyOutputs ?? INITIAL_DAILY_OUTPUTS).map((d) => ({
+          ...d,
+          byPic: d.byPic ?? {},
+          lossReasonsByGroup: d.lossReasonsByGroup ?? {},
+          lossReasonsByPic: d.lossReasonsByPic ?? {},
+        })),
+        materials: parsed.materials ?? INITIAL_MATERIALS,
+        pics: parsed.pics ?? INITIAL_PICS,
+        uploadHistory: parsed.uploadHistory ?? INITIAL_UPLOAD_HISTORY,
+        adjustments: parsed.adjustments ?? INITIAL_ADJUSTMENTS,
+        priorityDateBasis:
+          parsed.priorityDateBasis === 'lpd' || parsed.adjustments?.priorityDateBasis === 'lpd'
+            ? 'lpd'
+            : 'podd',
+      };
     }
   } catch {
     // Ignore invalid storage
@@ -120,23 +227,79 @@ function loadInitialState(): PersistedState {
     pics: INITIAL_PICS,
     uploadHistory: INITIAL_UPLOAD_HISTORY,
     adjustments: INITIAL_ADJUSTMENTS,
+    priorityDateBasis: 'podd',
   };
 }
+
+const EMPTY_PRINTER_GROUP: PrinterGroupSummary = {
+  id: 'ADTP',
+  name: '-',
+  machinesActive: 0,
+  machinesTotal: 0,
+  dailyCapacityPrs: 0,
+  queuePrs: 0,
+  queueDays: 0,
+  colorClass: 'bg-group-adtp',
+  hexColor: '#1D4ED8',
+};
+
+const EMPTY_DAILY_OUTPUT: DailyOutputRecord = {
+  dateLabel: '-',
+  isoDate: '',
+  outputPrs: 0,
+  targetPrs: DAILY_CAPACITY_TARGET_PRS,
+  downtimeMinutes: 0,
+  note: '',
+  byGroup: { ADTP: 0, 'Snap 700': 0, 'Snap 500': 0, RFID: 0 },
+};
 
 export function ControlSystemProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedState>(loadInitialState);
   const [activeSection, setActiveSection] = useState<NavSectionId>('executive-dashboard');
-  const [selectedPicId, setSelectedPicId] = useState<string>('pic-1');
+  const [selectedPicId, setSelectedPicId] = useState<string>(() => state.pics[0]?.id ?? '');
   const [labelCategoryFilter, setLabelCategoryFilter] = useState<'Semua' | LabelCategoryKey>('Semua');
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [hasSheetsAccessToken, setHasSheetsAccessToken] = useState<boolean>(false);
+  const [sheetConfig, setSheetConfig] = useState<SheetConfig | null>(() => loadSavedSheetConfig());
+  const [hasUnsyncedSheetChanges, setHasUnsyncedSheetChanges] = useState<boolean>(false);
+  const [isSheetsBusy, setIsSheetsBusy] = useState<boolean>(false);
+  const [pendingSheetConfirmation, setPendingSheetConfirmation] = useState<PendingSheetAction | null>(
+    null
+  );
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
+    if (state.pics.length > 0 && !state.pics.some((p) => p.id === selectedPicId)) {
+      setSelectedPicId(state.pics[0].id);
+    } else if (state.pics.length === 0 && selectedPicId !== '') {
+      setSelectedPicId('');
+    }
+  }, [state.pics, selectedPicId]);
+
+  // Persist operational settings separately from large tracking orders so quota limits never corrupt core settings
+  useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const { orders: _orders, ...coreState } = state;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(coreState));
     } catch {
       // Ignore quota errors
     }
+    try {
+      localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(state.orders));
+    } catch {
+      // Ignore quota errors if Excel upload exceeds ~5MB browser localStorage cap (Google Sheets holds full rows)
+    }
   }, [state]);
+
+  useEffect(() => {
+    const unsubscribe = initGoogleAuth((user) => {
+      setGoogleUser(user);
+      setHasSheetsAccessToken(Boolean(user && getAccessToken()));
+    });
+    return unsubscribe;
+  }, []);
 
   const showToast = (text: string, tone: 'success' | 'warning' | 'info' = 'info') => {
     setToast({ id: Date.now(), text, tone });
@@ -150,10 +313,361 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
   const dismissToast = () => setToast(null);
 
-  const urgentItemCount = Math.max(0, 246 - state.adjustments.resolvedUrgentCount);
-  const urgentTotalPrs = Math.max(0, 4031204 - state.adjustments.resolvedUrgentPrs);
-  const csBlockedCount = Math.max(0, 1 - state.adjustments.resolvedCsCount);
-  const csBlockedPrs = Math.max(0, 9900 - state.adjustments.resolvedCsPrs);
+  const effectiveOrders = useMemo(
+    () => state.orders.map((o) => projectOrderForPriorityBasis(o, state.priorityDateBasis)),
+    [state.orders, state.priorityDateBasis]
+  );
+
+  const setPriorityDateBasis = (basis: PriorityDateBasis) => {
+    if (state.priorityDateBasis === basis) return;
+    setState((prev) => ({
+      ...prev,
+      priorityDateBasis: basis,
+      adjustments: {
+        ...prev.adjustments,
+        priorityDateBasis: basis,
+      },
+    }));
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    showToast(
+      basis === 'lpd'
+        ? 'Patokan tanggal diubah ke LPD (fallback ke PODD jika LPD kosong).'
+        : 'Patokan tanggal diubah ke PODD (PO Delivery Date).',
+      'info'
+    );
+  };
+
+  const applyRemoteStateToLocal = (
+    remote: NonNullable<Awaited<ReturnType<typeof loadStateFromSpreadsheet>>['state']>
+  ) => {
+    setState((prev) => {
+      const nextAdjustments = remote.adjustments ?? prev.adjustments;
+      const nextBasis: PriorityDateBasis =
+        remote.priorityDateBasis === 'lpd' || nextAdjustments.priorityDateBasis === 'lpd'
+          ? 'lpd'
+          : 'podd';
+      return {
+        ...prev,
+        orders: remote.orders && remote.orders.length > 0 ? remote.orders : prev.orders,
+        printerGroups: remote.printerGroups ?? prev.printerGroups,
+        dailyOutputs: remote.dailyOutputs ?? prev.dailyOutputs,
+        materials: remote.materials ?? prev.materials,
+        pics: remote.pics ?? prev.pics,
+        uploadHistory: remote.uploadHistory ?? prev.uploadHistory,
+        adjustments: nextAdjustments,
+        priorityDateBasis: nextBasis,
+      };
+    });
+    setHasUnsyncedSheetChanges(false);
+  };
+
+  const obtainSheetsToken = async (): Promise<string | null> => {
+    const existing = getAccessToken();
+    if (existing) return existing;
+    const refreshed = await refreshGoogleAccessToken();
+    setHasSheetsAccessToken(Boolean(refreshed));
+    return refreshed;
+  };
+
+  const signInWithGoogle = async () => {
+    setIsSheetsBusy(true);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setGoogleUser(user);
+      setHasSheetsAccessToken(Boolean(accessToken));
+      if (!accessToken) {
+        showToast('Login berhasil, namun akses Google Sheets belum diperoleh. Silakan coba lagi.', 'warning');
+        return;
+      }
+
+      if (sheetConfig?.spreadsheetId) {
+        const current = stateRef.current;
+        const isLocalEmpty =
+          current.orders.length === 0 &&
+          current.uploadHistory.length === 0 &&
+          current.dailyOutputs.length === 0;
+        if (isLocalEmpty) {
+          const loaded = await loadStateFromSpreadsheet(sheetConfig.spreadsheetId, accessToken);
+          if (loaded.state) {
+            applyRemoteStateToLocal(loaded.state);
+            showToast(`Terhubung & memuat data dari "${loaded.metadata.title}".`, 'success');
+            return;
+          }
+        }
+      }
+      showToast(`Masuk sebagai ${user.displayName || user.email || 'Akun Google'}.`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal masuk dengan Google.';
+      showToast(msg, 'warning');
+    } finally {
+      setIsSheetsBusy(false);
+    }
+  };
+
+  const signOutGoogle = async () => {
+    await googleLogout();
+    setGoogleUser(null);
+    setHasSheetsAccessToken(false);
+    showToast('Akun Google keluar. Token akses dibersihkan.', 'info');
+  };
+
+  const connectExistingSpreadsheet = async (urlOrId: string): Promise<boolean> => {
+    const extractedId = extractSpreadsheetId(urlOrId);
+    if (!extractedId) {
+      showToast('URL atau ID Google Sheets tidak valid.', 'warning');
+      return false;
+    }
+
+    setIsSheetsBusy(true);
+    try {
+      const token = await obtainSheetsToken();
+      if (!token) {
+        showToast('Silakan masuk dengan Google terlebih dahulu.', 'warning');
+        return false;
+      }
+
+      const metadata = await fetchSpreadsheetMetadata(extractedId, token);
+      const nextConfig: SheetConfig = {
+        spreadsheetId: metadata.spreadsheetId,
+        spreadsheetTitle: metadata.title,
+      };
+      saveSheetConfig(nextConfig);
+      setSheetConfig(nextConfig);
+
+      const loaded = await loadStateFromSpreadsheet(metadata.spreadsheetId, token);
+      const current = stateRef.current;
+      const isLocalEmpty =
+        current.orders.length === 0 &&
+        current.uploadHistory.length === 0 &&
+        current.dailyOutputs.length === 0;
+
+      if (loaded.state && isLocalEmpty) {
+        applyRemoteStateToLocal(loaded.state);
+        showToast(`Spreadsheet "${metadata.title}" terhubung dan data berhasil dimuat.`, 'success');
+      } else if (loaded.state) {
+        setPendingSheetConfirmation({
+          kind: 'load-sheet',
+          spreadsheetId: metadata.spreadsheetId,
+          spreadsheetTitle: metadata.title,
+        });
+        showToast(`Spreadsheet "${metadata.title}" terhubung.`, 'info');
+      } else {
+        setHasUnsyncedSheetChanges(current.orders.length > 0 || current.uploadHistory.length > 0);
+        showToast(
+          `Spreadsheet "${metadata.title}" terhubung. Klik "Simpan ke Google Sheets" untuk menulis data.`,
+          'success'
+        );
+      }
+      return true;
+    } catch (err) {
+      if (err instanceof SheetsApiError && (err.status === 401 || err.status === 403)) {
+        setHasSheetsAccessToken(false);
+        showToast('Akses Google Sheets kedaluwarsa atau tidak memiliki izin ke file ini.', 'warning');
+      } else {
+        showToast(err instanceof Error ? err.message : 'Gagal menghubungkan spreadsheet.', 'warning');
+      }
+      return false;
+    } finally {
+      setIsSheetsBusy(false);
+    }
+  };
+
+  const disconnectSpreadsheet = () => {
+    saveSheetConfig(null);
+    setSheetConfig(null);
+    setHasUnsyncedSheetChanges(false);
+    showToast('Tautan Google Sheets diputuskan (file di Google Drive tetap aman).', 'info');
+  };
+
+  const requestCreateSpreadsheet = (title = 'Label Print Control - Data Produksi') => {
+    setPendingSheetConfirmation({ kind: 'create-sheet', title });
+  };
+
+  const requestSaveToSpreadsheet = (reason?: string) => {
+    if (!sheetConfig) {
+      showToast('Hubungkan atau buat Google Sheets terlebih dahulu.', 'warning');
+      return;
+    }
+    setPendingSheetConfirmation({ kind: 'save-sheet', reason });
+  };
+
+  const requestLoadFromSpreadsheet = async () => {
+    if (!sheetConfig) {
+      showToast('Belum ada Google Sheets yang terhubung.', 'warning');
+      return;
+    }
+    const current = stateRef.current;
+    const hasLocalData =
+      current.orders.length > 0 ||
+      current.uploadHistory.length > 0 ||
+      current.dailyOutputs.length > 0;
+
+    if (hasLocalData) {
+      setPendingSheetConfirmation({
+        kind: 'load-sheet',
+        spreadsheetId: sheetConfig.spreadsheetId,
+        spreadsheetTitle: sheetConfig.spreadsheetTitle,
+      });
+      return;
+    }
+
+    setIsSheetsBusy(true);
+    try {
+      const token = await obtainSheetsToken();
+      if (!token) {
+        showToast('Silakan masuk dengan Google terlebih dahulu.', 'warning');
+        return;
+      }
+      const loaded = await loadStateFromSpreadsheet(sheetConfig.spreadsheetId, token);
+      if (loaded.state) {
+        applyRemoteStateToLocal(loaded.state);
+        showToast(`Data berhasil dimuat dari "${loaded.metadata.title}".`, 'success');
+      } else {
+        showToast('Spreadsheet belum memiliki tab data Label Print Control.', 'info');
+      }
+    } catch (err) {
+      if (err instanceof SheetsApiError && (err.status === 401 || err.status === 403)) {
+        setHasSheetsAccessToken(false);
+      }
+      showToast(err instanceof Error ? err.message : 'Gagal memuat dari Google Sheets.', 'warning');
+    } finally {
+      setIsSheetsBusy(false);
+    }
+  };
+
+  const cancelPendingSheetAction = () => {
+    if (isSheetsBusy) return;
+    setPendingSheetConfirmation(null);
+  };
+
+  const confirmPendingSheetAction = async () => {
+    if (!pendingSheetConfirmation || isSheetsBusy) return;
+    const action = pendingSheetConfirmation;
+    setIsSheetsBusy(true);
+
+    try {
+      const token = await obtainSheetsToken();
+      if (!token) {
+        showToast('Silakan masuk dengan Google untuk melanjutkan.', 'warning');
+        return;
+      }
+
+      const current = stateRef.current;
+
+      if (action.kind === 'create-sheet') {
+        const meta = await createLabelControlSpreadsheet(token, action.title);
+        const res = await saveStateToSpreadsheet(
+          meta.spreadsheetId,
+          {
+            orders: current.orders,
+            printerGroups: current.printerGroups,
+            dailyOutputs: current.dailyOutputs,
+            materials: current.materials,
+            pics: current.pics,
+            uploadHistory: current.uploadHistory,
+            adjustments: current.adjustments,
+            priorityDateBasis: current.priorityDateBasis,
+          },
+          token
+        );
+        const nextConfig: SheetConfig = {
+          spreadsheetId: res.metadata.spreadsheetId,
+          spreadsheetTitle: res.metadata.title,
+          lastSyncedAt: res.syncedAt,
+        };
+        saveSheetConfig(nextConfig);
+        setSheetConfig(nextConfig);
+        setHasUnsyncedSheetChanges(false);
+        setPendingSheetConfirmation(null);
+        showToast(`Spreadsheet "${res.metadata.title}" berhasil dibuat & disinkronkan.`, 'success');
+      } else if (action.kind === 'save-sheet') {
+        if (!sheetConfig) return;
+        const res = await saveStateToSpreadsheet(
+          sheetConfig.spreadsheetId,
+          {
+            orders: current.orders,
+            printerGroups: current.printerGroups,
+            dailyOutputs: current.dailyOutputs,
+            materials: current.materials,
+            pics: current.pics,
+            uploadHistory: current.uploadHistory,
+            adjustments: current.adjustments,
+            priorityDateBasis: current.priorityDateBasis,
+          },
+          token
+        );
+        const nextConfig: SheetConfig = {
+          spreadsheetId: res.metadata.spreadsheetId,
+          spreadsheetTitle: res.metadata.title,
+          lastSyncedAt: res.syncedAt,
+        };
+        saveSheetConfig(nextConfig);
+        setSheetConfig(nextConfig);
+        setHasUnsyncedSheetChanges(false);
+        setPendingSheetConfirmation(null);
+        showToast(`Data berhasil disimpan ke Google Sheets "${res.metadata.title}".`, 'success');
+      } else if (action.kind === 'load-sheet') {
+        const loaded = await loadStateFromSpreadsheet(action.spreadsheetId, token);
+        setPendingSheetConfirmation(null);
+        if (loaded.state) {
+          applyRemoteStateToLocal(loaded.state);
+          const nextConfig: SheetConfig = {
+            spreadsheetId: loaded.metadata.spreadsheetId,
+            spreadsheetTitle: loaded.metadata.title,
+            lastSyncedAt: sheetConfig?.lastSyncedAt,
+          };
+          saveSheetConfig(nextConfig);
+          setSheetConfig(nextConfig);
+          showToast(`Data berhasil dimuat dari "${loaded.metadata.title}".`, 'success');
+        } else {
+          showToast('Spreadsheet tersebut belum memiliki data untuk dimuat.', 'info');
+        }
+      }
+    } catch (err) {
+      if (err instanceof SheetsApiError && (err.status === 401 || err.status === 403)) {
+        setHasSheetsAccessToken(false);
+        showToast('Sesi izin Google Sheets kedaluwarsa. Klik Masuk Google lalu coba lagi.', 'warning');
+      } else {
+        showToast(err instanceof Error ? err.message : 'Operasi Google Sheets gagal.', 'warning');
+      }
+    } finally {
+      setIsSheetsBusy(false);
+    }
+  };
+
+  const liveMetrics = useMemo(() => {
+    let urgentCount = 0;
+    let urgentPrs = 0;
+    let csCount = 0;
+    let csPrs = 0;
+    let onTimeCount = 0;
+
+    for (const o of effectiveOrders) {
+      if (o.daysDelta >= 0 || o.status === 'Selesai') {
+        onTimeCount += 1;
+      }
+      if (o.status === 'Selesai') continue;
+      if (o.urgency === 'lewat-podd' || o.urgency === 'kritis') {
+        urgentCount += 1;
+        urgentPrs += Math.max(0, o.qtyPrs - o.printedPrs);
+      }
+      if (o.csReady === 'N') {
+        csCount += 1;
+        csPrs += Math.max(0, o.qtyPrs - o.printedPrs);
+      }
+    }
+
+    return {
+      urgentItemCount: urgentCount,
+      urgentTotalPrs: urgentPrs,
+      csBlockedCount: csCount,
+      csBlockedPrs: csPrs,
+      effectiveOnTimePct:
+        effectiveOrders.length > 0
+          ? Math.round((onTimeCount / effectiveOrders.length) * 100)
+          : state.adjustments.onTimePoddPct,
+    };
+  }, [effectiveOrders, state.adjustments.onTimePoddPct]);
 
   const materialRiskCount = useMemo(
     () => state.materials.filter((m) => m.daysRemaining < 3).length,
@@ -166,30 +680,109 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
   );
 
   const maxClearanceGroup = useMemo(() => {
-    return [...state.printerGroups].sort((a, b) => b.queueDays - a.queueDays)[0];
+    if (state.printerGroups.length === 0) return EMPTY_PRINTER_GROUP;
+    return [...state.printerGroups].sort((a, b) => b.queueDays - a.queueDays)[0] ?? EMPTY_PRINTER_GROUP;
   }, [state.printerGroups]);
 
   const yesterdayRecord = useMemo(() => {
-    return state.dailyOutputs.find((d) => d.dateLabel === '06 Des') ?? state.dailyOutputs[state.dailyOutputs.length - 2];
+    if (state.dailyOutputs.length === 0) return EMPTY_DAILY_OUTPUT;
+    const fullDays = state.dailyOutputs.filter((d) => !d.isPartial);
+    return (
+      fullDays[fullDays.length - 1] ??
+      state.dailyOutputs[state.dailyOutputs.length - 1] ??
+      EMPTY_DAILY_OUTPUT
+    );
   }, [state.dailyOutputs]);
 
-  const yesterdayAchievementPct = Math.round((yesterdayRecord.outputPrs / DAILY_CAPACITY_TARGET_PRS) * 100);
+  const yesterdayAchievementPct =
+    state.dailyOutputs.length > 0 && yesterdayRecord.targetPrs > 0
+      ? Math.round((yesterdayRecord.outputPrs / yesterdayRecord.targetPrs) * 100)
+      : 0;
 
   const assignPicToOrder = (orderId: string, picId: string) => {
     const pic = state.pics.find((p) => p.id === picId);
+    const existing = state.orders.find((o) => o.id === orderId);
+    if (!pic || !existing) return;
+
+    if (pic.primaryGroup !== existing.printerGroup) {
+      showToast(
+        `Tidak bisa menugaskan ${pic.name} (${pic.primaryGroup}) ke order grup ${existing.printerGroup}.`,
+        'warning'
+      );
+      return;
+    }
+
+    const updatedOrder: TrackingOrder = {
+      ...existing,
+      assignedPicId: picId,
+      labelBreakdown: (existing.labelBreakdown ?? []).map((item) =>
+        item.printerGroup === pic.primaryGroup && item.status !== 'NO NEED'
+          ? { ...item, assignedPicId: picId }
+          : item
+      ),
+    };
+
     setState((prev) => ({
       ...prev,
-      orders: prev.orders.map((o) => (o.id === orderId ? { ...o, assignedPicId: picId } : o)),
+      orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
     }));
-    if (pic) {
-      showToast(`Order dialokasikan ke ${pic.name} (${pic.primaryGroup}).`, 'success');
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    showToast(`Order dialokasikan ke ${pic.name} (${pic.primaryGroup}).`, 'success');
+  };
+
+  const assignPicToLabelComponent = (
+    orderId: string,
+    category: LabelCategoryKey,
+    picId: string
+  ) => {
+    const pic = state.pics.find((p) => p.id === picId);
+    const existing = state.orders.find((o) => o.id === orderId);
+    if (!pic || !existing) return;
+
+    const targetComp = (existing.labelBreakdown ?? []).find((c) => c.category === category);
+    if (!targetComp) return;
+
+    if (pic.primaryGroup !== targetComp.printerGroup) {
+      showToast(
+        `Tidak bisa menugaskan ${pic.name} (${pic.primaryGroup}) ke ${category} (khusus printer ${targetComp.printerGroup}).`,
+        'warning'
+      );
+      return;
     }
+
+    const updatedOrder: TrackingOrder = {
+      ...existing,
+      labelBreakdown: existing.labelBreakdown.map((item) =>
+        item.category === category ? { ...item, assignedPicId: picId } : item
+      ),
+    };
+
+    setState((prev) => ({
+      ...prev,
+      orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
+    }));
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    showToast(`${category} PO ${existing.poNumber} dialokasikan ke ${pic.name} (${pic.primaryGroup}).`, 'success');
   };
 
   const logOrderProgress = (orderId: string, addedPrs: number, picId?: string) => {
     if (addedPrs <= 0) return;
     const order = state.orders.find((o) => o.id === orderId);
     if (!order) return;
+
+    if (picId) {
+      const actingPic = state.pics.find((p) => p.id === picId);
+      const hasMatchingComponent = (order.labelBreakdown ?? []).some(
+        (b) => b.status === 'Not ready' && b.printerGroup === actingPic?.primaryGroup
+      );
+      if (actingPic && actingPic.primaryGroup !== order.printerGroup && !hasMatchingComponent) {
+        showToast(
+          `${actingPic.name} (${actingPic.primaryGroup}) tidak sesuai dengan grup printer ${order.printerGroup} pada PO ini.`,
+          'warning'
+        );
+        return;
+      }
+    }
 
     const remainingBefore = Math.max(0, order.qtyPrs - order.printedPrs);
     const appliedPrs = Math.min(addedPrs, remainingBefore > 0 ? remainingBefore : addedPrs);
@@ -212,20 +805,21 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
         return {
           ...g,
           queuePrs: nextQueuePrs,
-          queueDays: Math.max(1, Math.round(nextQueuePrs / g.dailyCapacityPrs)),
+          queueDays: nextQueuePrs === 0 ? 0 : Math.max(1, Math.round(nextQueuePrs / g.dailyCapacityPrs)),
         };
       });
 
       const targetPicId = picId ?? order.assignedPicId;
-      const updatedOutputs = prev.dailyOutputs.map((d) => {
-        if (d.dateLabel !== '07 Des') return d;
+      const latestOutputIdx = prev.dailyOutputs.length - 1;
+      const updatedOutputs = prev.dailyOutputs.map((d, idx) => {
+        if (idx !== latestOutputIdx) return d;
         const prevPicMap = d.byPic ?? {};
         return {
           ...d,
           outputPrs: d.outputPrs + appliedPrs,
           byGroup: {
             ...d.byGroup,
-            [order.printerGroup]: d.byGroup[order.printerGroup] + appliedPrs,
+            [order.printerGroup]: (d.byGroup[order.printerGroup] ?? 0) + appliedPrs,
           },
           byPic: targetPicId
             ? {
@@ -257,6 +851,8 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
             addedTodayOutputPrs: prev.adjustments.addedTodayOutputPrs + appliedPrs,
           };
 
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+
       return {
         ...prev,
         orders: updatedOrders,
@@ -273,9 +869,61 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     );
   };
 
-  const markOrderCompleted = (orderId: string) => {
+  const markOrderCompleted = (orderId: string, actingPicId?: string) => {
     const order = state.orders.find((o) => o.id === orderId);
     if (!order || order.status === 'Selesai') return;
+    const actingPic = actingPicId ? state.pics.find((p) => p.id === actingPicId) : undefined;
+
+    if (actingPic) {
+      const ownNotReady = (order.labelBreakdown ?? []).filter(
+        (item) => item.status === 'Not ready' && item.printerGroup === actingPic.primaryGroup
+      );
+      if (ownNotReady.length === 0 && order.printerGroup !== actingPic.primaryGroup) {
+        showToast(
+          `Tidak ada label grup ${actingPic.primaryGroup} yang belum selesai pada PO ${order.poNumber}.`,
+          'warning'
+        );
+        return;
+      }
+
+      const printDateStr = new Date().toLocaleDateString('en-US');
+      const updatedBreakdown = (order.labelBreakdown ?? []).map((item) =>
+        item.status === 'Not ready' && item.printerGroup === actingPic.primaryGroup
+          ? { ...item, status: 'Printed' as const, printDate: printDateStr }
+          : item
+      );
+      const remainingNotReady = updatedBreakdown.filter((item) => item.status === 'Not ready').length;
+
+      if (remainingNotReady > 0) {
+        const partialOrder: TrackingOrder = {
+          ...order,
+          labelBreakdown: updatedBreakdown,
+          status: 'Proses Cetak',
+        };
+        setState((prev) => ({
+          ...prev,
+          orders: prev.orders.map((o) => (o.id === orderId ? partialOrder : o)),
+        }));
+        if (sheetConfig) setHasUnsyncedSheetChanges(true);
+        showToast(
+          `Komponen grup ${actingPic.primaryGroup} PO ${order.poNumber} selesai; label grup lain masih menunggu PIC-nya.`,
+          'success'
+        );
+        return;
+      }
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders.map((o) =>
+          o.id === orderId ? { ...o, labelBreakdown: updatedBreakdown } : o
+        ),
+      }));
+      const remaining = Math.max(0, order.qtyPrs - order.printedPrs);
+      logOrderProgress(orderId, remaining > 0 ? remaining : order.qtyPrs, actingPicId);
+      return;
+    }
+
+    const printDateStr = new Date().toLocaleDateString('en-US');
     setState((prev) => ({
       ...prev,
       orders: prev.orders.map((o) =>
@@ -284,7 +932,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
               ...o,
               labelBreakdown: (o.labelBreakdown ?? []).map((item) =>
                 item.status === 'Not ready'
-                  ? { ...item, status: 'Printed' as const, printDate: '12/07/2026' }
+                  ? { ...item, status: 'Printed' as const, printDate: printDateStr }
                   : item
               ),
             }
@@ -295,30 +943,44 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     logOrderProgress(orderId, remaining > 0 ? remaining : order.qtyPrs);
   };
 
-  const markLabelComponentPrinted = (orderId: string, category: LabelCategoryKey) => {
+  const markLabelComponentPrinted = (
+    orderId: string,
+    category: LabelCategoryKey,
+    actingPicId?: string
+  ) => {
     const order = state.orders.find((o) => o.id === orderId);
     if (!order) return;
     const comp = order.labelBreakdown.find((c) => c.category === category);
     if (!comp || comp.status !== 'Not ready') return;
 
+    if (actingPicId) {
+      const actingPic = state.pics.find((p) => p.id === actingPicId);
+      if (actingPic && actingPic.primaryGroup !== comp.printerGroup) {
+        showToast(
+          `${category} (${comp.itemCode}) khusus printer ${comp.printerGroup}, bukan ${actingPic.name} (${actingPic.primaryGroup}).`,
+          'warning'
+        );
+        return;
+      }
+    }
+
+    const printDateStr = new Date().toLocaleDateString('en-US');
     const updatedBreakdown = order.labelBreakdown.map((c) =>
-      c.category === category ? { ...c, status: 'Printed' as const, printDate: '12/07/2026' } : c
+      c.category === category ? { ...c, status: 'Printed' as const, printDate: printDateStr } : c
     );
     const remainingNotReady = updatedBreakdown.filter((c) => c.status === 'Not ready').length;
+    const updatedOrder: TrackingOrder = {
+      ...order,
+      labelBreakdown: updatedBreakdown,
+      status: remainingNotReady === 0 ? 'Selesai' : 'Proses Cetak',
+      printedPrs: remainingNotReady === 0 ? order.qtyPrs : order.printedPrs,
+    };
 
     setState((prev) => ({
       ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              labelBreakdown: updatedBreakdown,
-              status: remainingNotReady === 0 ? 'Selesai' : 'Proses Cetak',
-              printedPrs: remainingNotReady === 0 ? o.qtyPrs : o.printedPrs,
-            }
-          : o
-      ),
+      orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
     }));
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
 
     showToast(
       `${category} (${comp.itemCode}) PO ${order.poNumber} ditandai Printed.`,
@@ -331,39 +993,44 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     if (!order) return;
 
     if (action === 'escalate') {
+      const updatedOrder: TrackingOrder = {
+        ...order,
+        notes: 'Dieskalasi ke CS Lead (Target respons < 2 jam)',
+      };
       setState((prev) => ({
         ...prev,
-        orders: prev.orders.map((o) =>
-          o.id === orderId
-            ? { ...o, notes: 'Dieskalasi ke CS Lead (Target respons < 2 jam)' }
-            : o
-        ),
+        orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
       }));
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
       showToast(`Eskalasi CS dikirim untuk ${order.poNumber} (${order.buyer}).`, 'warning');
       return;
     }
 
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              csReady: 'Y',
-              status: 'Antre',
-              notes: 'Artwork CS disetujui — siap cetak',
-            }
-          : o
-      ),
-      adjustments:
+    const updatedOrder: TrackingOrder = {
+      ...order,
+      csReady: 'Y',
+      status: 'Antre',
+      notes: 'Artwork CS disetujui — siap cetak',
+    };
+
+    setState((prev) => {
+      const nextAdj =
         order.csReady === 'N'
           ? {
               ...prev.adjustments,
               resolvedCsCount: prev.adjustments.resolvedCsCount + 1,
               resolvedCsPrs: prev.adjustments.resolvedCsPrs + order.qtyPrs,
             }
-          : prev.adjustments,
-    }));
+          : prev.adjustments;
+
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+
+      return {
+        ...prev,
+        orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
+        adjustments: nextAdj,
+      };
+    });
     showToast(`CS = Y disetujui untuk ${order.poNumber}. Order siap cetak.`, 'success');
   };
 
@@ -372,9 +1039,8 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     type: 'Hambatan CS' | 'Hambatan Material',
     note: string
   ) => {
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
+    setState((prev) => {
+      const nextOrders = prev.orders.map((o) =>
         o.id === orderId
           ? {
               ...o,
@@ -383,26 +1049,28 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
               notes: note || o.notes,
             }
           : o
-      ),
-    }));
+      );
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+      return { ...prev, orders: nextOrders };
+    });
     showToast(`Kendala (${type}) dilaporkan ke Planner.`, 'warning');
   };
 
   const requestMaterialRestock = (materialCode: string) => {
-    setState((prev) => ({
-      ...prev,
-      materials: prev.materials.map((m) =>
+    setState((prev) => {
+      const nextMaterials = prev.materials.map((m) =>
         m.code === materialCode ? { ...m, restockRequested: true } : m
-      ),
-    }));
+      );
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+      return { ...prev, materials: nextMaterials };
+    });
     showToast(`PR restock dibuat untuk ${materialCode}.`, 'info');
   };
 
   const receiveMaterialRestock = (materialCode: string, addedQty: number) => {
     if (addedQty <= 0) return;
-    setState((prev) => ({
-      ...prev,
-      materials: prev.materials.map((m) => {
+    setState((prev) => {
+      const nextMaterials = prev.materials.map((m) => {
         if (m.code !== materialCode) return m;
         const nextStock = m.stockQty + addedQty;
         return {
@@ -411,8 +1079,10 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
           daysRemaining: Number((nextStock / m.dailyBurn).toFixed(1)),
           restockRequested: false,
         };
-      }),
-    }));
+      });
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+      return { ...prev, materials: nextMaterials };
+    });
     showToast(`Stok ${materialCode} bertambah +${addedQty.toLocaleString('id-ID')}.`, 'success');
   };
 
@@ -422,20 +1092,21 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     amountPrs: number
   ) => {
     if (fromGroup === toGroup || amountPrs <= 0) return;
-    setState((prev) => ({
-      ...prev,
-      printerGroups: prev.printerGroups.map((g) => {
+    setState((prev) => {
+      const nextGroups = prev.printerGroups.map((g) => {
         if (g.id === fromGroup) {
           const nextPrs = Math.max(0, g.queuePrs - amountPrs);
-          return { ...g, queuePrs: nextPrs, queueDays: Math.max(1, Math.round(nextPrs / g.dailyCapacityPrs)) };
+          return { ...g, queuePrs: nextPrs, queueDays: nextPrs === 0 ? 0 : Math.max(1, Math.round(nextPrs / g.dailyCapacityPrs)) };
         }
         if (g.id === toGroup) {
           const nextPrs = g.queuePrs + amountPrs;
-          return { ...g, queuePrs: nextPrs, queueDays: Math.max(1, Math.round(nextPrs / g.dailyCapacityPrs)) };
+          return { ...g, queuePrs: nextPrs, queueDays: nextPrs === 0 ? 0 : Math.max(1, Math.round(nextPrs / g.dailyCapacityPrs)) };
         }
         return g;
-      }),
-    }));
+      });
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+      return { ...prev, printerGroups: nextGroups };
+    });
     showToast(
       `Beban ${amountPrs.toLocaleString('id-ID')} prs dialihkan dari ${fromGroup} ke ${toGroup}.`,
       'success'
@@ -449,27 +1120,59 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     note: string
   ) => {
     if (addedPrs <= 0) return;
-    setState((prev) => ({
-      ...prev,
-      dailyOutputs: prev.dailyOutputs.map((d) => {
-        if (d.dateLabel !== '07 Des') return d;
-        return {
-          ...d,
-          outputPrs: d.outputPrs + addedPrs,
-          downtimeMinutes: d.downtimeMinutes + downtimeMinutes,
-          note: note ? `${d.note}; ${note}` : d.note,
+    setState((prev) => {
+      const now = new Date();
+      const isoToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const existingToday = prev.dailyOutputs.find((d) => d.isoDate === isoToday);
+      let nextOutputs: DailyOutputRecord[];
+      if (existingToday) {
+        nextOutputs = prev.dailyOutputs.map((d) =>
+          d.isoDate === isoToday
+            ? {
+                ...d,
+                outputPrs: d.outputPrs + addedPrs,
+                downtimeMinutes: d.downtimeMinutes + downtimeMinutes,
+                note: note ? (d.note ? `${d.note}; ${note}` : note) : d.note,
+                byGroup: {
+                  ...d.byGroup,
+                  [group]: (d.byGroup[group] ?? 0) + addedPrs,
+                },
+              }
+            : d
+        );
+      } else {
+        const newDay: DailyOutputRecord = {
+          dateLabel: formatShortDateId(now),
+          isoDate: isoToday,
+          outputPrs: addedPrs,
+          targetPrs: DAILY_CAPACITY_TARGET_PRS,
+          isPartial: true,
+          downtimeMinutes,
+          note: note || 'Input manual produksi',
           byGroup: {
-            ...d.byGroup,
-            [group]: d.byGroup[group] + addedPrs,
+            ADTP: group === 'ADTP' ? addedPrs : 0,
+            'Snap 700': group === 'Snap 700' ? addedPrs : 0,
+            'Snap 500': group === 'Snap 500' ? addedPrs : 0,
+            RFID: group === 'RFID' ? addedPrs : 0,
           },
+          byPic: {},
+          lossReasonsByGroup: {},
+          lossReasonsByPic: {},
         };
-      }),
-      printerGroups: prev.printerGroups.map((g) => {
+        nextOutputs = [...prev.dailyOutputs.slice(-13), newDay];
+      }
+      const nextGroups = prev.printerGroups.map((g) => {
         if (g.id !== group) return g;
         const nextPrs = Math.max(0, g.queuePrs - addedPrs);
-        return { ...g, queuePrs: nextPrs, queueDays: Math.max(1, Math.round(nextPrs / g.dailyCapacityPrs)) };
-      }),
-    }));
+        return { ...g, queuePrs: nextPrs, queueDays: nextPrs === 0 ? 0 : Math.max(1, Math.round(nextPrs / Math.max(1, g.dailyCapacityPrs))) };
+      });
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+      return {
+        ...prev,
+        dailyOutputs: nextOutputs,
+        printerGroups: nextGroups,
+      };
+    });
     showToast(`Output ${group} (+${addedPrs.toLocaleString('id-ID')} prs) berhasil disimpan.`, 'success');
   };
 
@@ -480,9 +1183,8 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     reason: string
   ) => {
     const trimmed = reason.trim();
-    setState((prev) => ({
-      ...prev,
-      dailyOutputs: prev.dailyOutputs.map((d) => {
+    setState((prev) => {
+      const nextOutputs = prev.dailyOutputs.map((d) => {
         if (d.isoDate !== isoDate) return d;
         if (targetType === 'pic') {
           const nextPicReasons = { ...(d.lossReasonsByPic ?? {}) };
@@ -500,32 +1202,289 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
           delete nextGroupReasons[targetId as PrinterGroupId];
         }
         return { ...d, lossReasonsByGroup: nextGroupReasons };
-      }),
-    }));
+      });
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+      return { ...prev, dailyOutputs: nextOutputs };
+    });
     showToast(trimmed ? `Catatan loss (${trimmed}) disimpan.` : 'Catatan loss dihapus.', 'info');
   };
 
-  const uploadTrackingReport = (filename: string, rowCount: number) => {
+  const importParsedTrackingReport = async (filename: string, parsed: ParsedTrackingResult) => {
+    const now = new Date();
+    const dateShort = formatShortDateId(now);
     const newEntry: UploadHistoryItem = {
       id: `upl-${Date.now()}`,
       filename,
-      uploadedAt: '07 Des 2026 · Baru saja',
-      reportDateLabel: '07 Des',
+      uploadedAt: formatUploadTimestampId(now),
+      reportDateLabel: dateShort,
+      rowsProcessed: parsed.summary.totalRows,
+      uploadedBy: 'Manajemen / PPIC',
+      status: 'Sukses',
+    };
+
+    const baseGroups: PrinterGroupSummary[] =
+      state.printerGroups.length > 0
+        ? state.printerGroups
+        : DEFAULT_PRINTER_GROUP_SPECS.map((spec) => ({
+            id: spec.id,
+            name: spec.name,
+            machinesActive: 1,
+            machinesTotal: 1,
+            dailyCapacityPrs: spec.defaultDailyCapacityPrs,
+            queuePrs: 0,
+            queueDays: 0,
+            colorClass: spec.colorClass,
+            hexColor: spec.hexColor,
+          }));
+
+    const nextPrinterGroups = baseGroups.map((g) => {
+      const nextPrs = parsed.summary.groupQueues[g.id] ?? 0;
+      const cap = Math.max(1, g.dailyCapacityPrs);
+      return {
+        ...g,
+        queuePrs: nextPrs,
+        queueDays: nextPrs === 0 ? 0 : Math.max(1, Math.round(nextPrs / cap)),
+      };
+    });
+
+    const nextAdjustments: DashboardBaselineAdjustments = {
+      resolvedUrgentCount: 0,
+      resolvedUrgentPrs: 0,
+      resolvedCsCount: 0,
+      resolvedCsPrs: 0,
+      addedTodayOutputPrs: state.adjustments.addedTodayOutputPrs,
+      trackingDateLabel: dateShort,
+      trackingDaysOld: 0,
+      isDataStale: false,
+      onTimePoddPct: parsed.summary.onTimePoddPct,
+      activeTrackingRows: parsed.summary.totalRows,
+      hasUploadedLiveTracking: true,
+    };
+
+    const enrichedOrders = parsed.orders.map((o) => enrichOrderWithDefaultPics(o, state.pics));
+
+    setState((prev) => ({
+      ...prev,
+      orders: enrichedOrders,
+      printerGroups: nextPrinterGroups,
+      uploadHistory: [newEntry, ...prev.uploadHistory],
+      adjustments: nextAdjustments,
+    }));
+
+    if (sheetConfig) {
+      setHasUnsyncedSheetChanges(true);
+      setPendingSheetConfirmation({
+        kind: 'save-sheet',
+        reason: `File ${filename} berhasil dimuat ke dashboard. Simpan perubahan ini ke Google Sheets sekarang?`,
+      });
+    }
+
+    showToast(
+      `File ${filename} berhasil dimuat (${parsed.summary.totalRows.toLocaleString('id-ID')} PO).`,
+      'success'
+    );
+  };
+
+  const importDailyOutputReport = async (filename: string, parsed: ParsedDailyOutputResult) => {
+    const now = new Date();
+    const dateShort = formatShortDateId(now);
+    const newEntry: UploadHistoryItem = {
+      id: `upl-daily-${Date.now()}`,
+      filename,
+      uploadedAt: formatUploadTimestampId(now),
+      reportDateLabel: parsed.latestDateLabel,
+      rowsProcessed: parsed.rowCount,
+      uploadedBy: 'Manajemen / PPIC',
+      status: 'Sukses',
+    };
+
+    const latestDay = parsed.dailyOutputs[parsed.dailyOutputs.length - 1];
+    const nextPics = latestDay?.byPic
+      ? state.pics.map((p) => {
+          const outVal = latestDay.byPic?.[p.id];
+          return typeof outVal === 'number'
+            ? {
+                ...p,
+                todayOutputPrs: outVal,
+                efficiencyPct: Math.min(130, Math.round((outVal / Math.max(1, p.dailyTargetPrs)) * 100)),
+              }
+            : p;
+        })
+      : state.pics;
+
+    const nextAdjustments: DashboardBaselineAdjustments = {
+      ...state.adjustments,
+      trackingDateLabel: dateShort,
+      trackingDaysOld: 0,
+      isDataStale: false,
+      addedTodayOutputPrs: latestDay?.outputPrs ?? state.adjustments.addedTodayOutputPrs,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      dailyOutputs: parsed.dailyOutputs,
+      pics: nextPics,
+      uploadHistory: [newEntry, ...prev.uploadHistory],
+      adjustments: nextAdjustments,
+    }));
+
+    if (sheetConfig) {
+      setHasUnsyncedSheetChanges(true);
+      setPendingSheetConfirmation({
+        kind: 'save-sheet',
+        reason: `Daily Output (${filename}) berhasil dimuat. Simpan pembaruan ke Google Sheets sekarang?`,
+      });
+    }
+
+    showToast(
+      `Daily Output (${filename}) diperbarui (${parsed.dailyOutputs.length} hari kerja).`,
+      'success'
+    );
+  };
+
+  const importPrinterMaterialReport = async (
+    filename: string,
+    parsed: ParsedPrinterMaterialResult
+  ) => {
+    const now = new Date();
+    const newEntry: UploadHistoryItem = {
+      id: `upl-mat-${Date.now()}`,
+      filename,
+      uploadedAt: formatUploadTimestampId(now),
+      reportDateLabel: formatShortDateId(now),
+      rowsProcessed: parsed.materials.length + parsed.pics.length,
+      uploadedBy: 'Manajemen / PPIC',
+      status: 'Sukses',
+    };
+
+    const nextMaterials = parsed.materials.length > 0 ? parsed.materials : state.materials;
+    const nextPics = parsed.pics.length > 0 ? parsed.pics : state.pics;
+    const baseGroupsForPrinter: PrinterGroupSummary[] =
+      state.printerGroups.length > 0
+        ? state.printerGroups
+        : DEFAULT_PRINTER_GROUP_SPECS.map((spec) => ({
+            id: spec.id,
+            name: spec.name,
+            machinesActive: 0,
+            machinesTotal: 0,
+            dailyCapacityPrs: spec.defaultDailyCapacityPrs,
+            queuePrs: 0,
+            queueDays: 0,
+            colorClass: spec.colorClass,
+            hexColor: spec.hexColor,
+          }));
+
+    const nextGroups = baseGroupsForPrinter.map((g) => {
+      const capInfo = parsed.groupCapacities[g.id];
+      if (!capInfo) return g;
+      return {
+        ...g,
+        machinesActive: capInfo.active,
+        machinesTotal: capInfo.total,
+        dailyCapacityPrs: capInfo.dailyCapacityPrs,
+        queueDays: g.queuePrs === 0 ? 0 : Math.max(1, Math.round(g.queuePrs / Math.max(1, capInfo.dailyCapacityPrs))),
+      };
+    });
+
+    setState((prev) => ({
+      ...prev,
+      materials: nextMaterials,
+      pics: nextPics,
+      printerGroups: nextGroups,
+      uploadHistory: [newEntry, ...prev.uploadHistory],
+    }));
+
+    if (sheetConfig) {
+      setHasUnsyncedSheetChanges(true);
+      setPendingSheetConfirmation({
+        kind: 'save-sheet',
+        reason: `Stok Material & Master Printer (${filename}) berhasil dimuat. Simpan ke Google Sheets sekarang?`,
+      });
+    }
+
+    showToast(
+      `Stok Material & Master Printer (${filename}) diperbarui (${nextMaterials.length} material, ${nextPics.length} PIC).`,
+      'success'
+    );
+  };
+
+  const importPythonBundle = async (filename: string, bundle: PythonDashboardBundle) => {
+    const now = new Date();
+    const dateShort = formatShortDateId(now);
+    const newEntry: UploadHistoryItem = {
+      id: `upl-py-${Date.now()}`,
+      filename,
+      uploadedAt: formatUploadTimestampId(now),
+      reportDateLabel: bundle.adjustments?.trackingDateLabel ?? dateShort,
+      rowsProcessed: bundle.orders.length,
+      uploadedBy: 'Python ETL Pipeline',
+      status: 'Sukses',
+    };
+
+    const nextPrinterGroups = bundle.printerGroups?.length ? bundle.printerGroups : state.printerGroups;
+    const nextDailyOutputs = bundle.dailyOutputs?.length ? bundle.dailyOutputs : state.dailyOutputs;
+    const nextMaterials = bundle.materials?.length ? bundle.materials : state.materials;
+    const nextPics = bundle.pics?.length ? bundle.pics : state.pics;
+    const enrichedBundleOrders = bundle.orders.map((o) => enrichOrderWithDefaultPics(o, nextPics));
+    const nextAdjustments: DashboardBaselineAdjustments = bundle.adjustments ?? {
+      ...state.adjustments,
+      trackingDateLabel: dateShort,
+      trackingDaysOld: 0,
+      isDataStale: false,
+      activeTrackingRows: enrichedBundleOrders.length,
+      hasUploadedLiveTracking: true,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      orders: enrichedBundleOrders,
+      printerGroups: nextPrinterGroups,
+      dailyOutputs: nextDailyOutputs,
+      materials: nextMaterials,
+      pics: nextPics,
+      uploadHistory: [newEntry, ...prev.uploadHistory],
+      adjustments: nextAdjustments,
+    }));
+
+    if (sheetConfig) {
+      setHasUnsyncedSheetChanges(true);
+      setPendingSheetConfirmation({
+        kind: 'save-sheet',
+        reason: `Bundle Python ETL (${filename}) berhasil dimuat. Simpan semua tab data ke Google Sheets sekarang?`,
+      });
+    }
+
+    showToast(
+      `Bundle Python ETL (${filename}) diterapkan (${bundle.orders.length.toLocaleString('id-ID')} order).`,
+      'success'
+    );
+  };
+
+  const uploadTrackingReport = (filename: string, rowCount: number) => {
+    const now = new Date();
+    const dateShort = formatShortDateId(now);
+    const newEntry: UploadHistoryItem = {
+      id: `upl-${Date.now()}`,
+      filename,
+      uploadedAt: formatUploadTimestampId(now),
+      reportDateLabel: dateShort,
       rowsProcessed: rowCount,
       uploadedBy: 'Manajemen / PPIC',
       status: 'Sukses',
     };
+    const nextAdjustments: DashboardBaselineAdjustments = {
+      ...state.adjustments,
+      trackingDateLabel: dateShort,
+      trackingDaysOld: 0,
+      isDataStale: false,
+      activeTrackingRows: rowCount,
+    };
     setState((prev) => ({
       ...prev,
       uploadHistory: [newEntry, ...prev.uploadHistory],
-      adjustments: {
-        ...prev.adjustments,
-        trackingDateLabel: '07 Des',
-        trackingDaysOld: 0,
-        isDataStale: false,
-        activeTrackingRows: rowCount,
-      },
+      adjustments: nextAdjustments,
     }));
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
     showToast(`Tracking Report (${filename}) berhasil di-update.`, 'success');
   };
 
@@ -538,14 +1497,22 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       pics: INITIAL_PICS,
       uploadHistory: INITIAL_UPLOAD_HISTORY,
       adjustments: INITIAL_ADJUSTMENTS,
+      priorityDateBasis: 'podd',
     };
     setState(fresh);
     localStorage.removeItem(STORAGE_KEY);
-    showToast('Data di-reset ke baseline 04 Nov 2026.', 'info');
+    localStorage.removeItem(ORDERS_STORAGE_KEY);
+    LEGACY_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    showToast('Semua data lokal dibersihkan. Silakan upload file baru atau muat dari Google Sheets.', 'info');
   };
 
   const value: ControlSystemContextValue = {
     ...state,
+    orders: effectiveOrders,
+    priorityBasisLabel: state.priorityDateBasis === 'lpd' ? 'LPD' : 'PODD',
+    setPriorityDateBasis,
+    effectiveOnTimePct: liveMetrics.effectiveOnTimePct,
     activeSection,
     setActiveSection,
     selectedPicId,
@@ -555,16 +1522,32 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     toast,
     dismissToast,
     showToast,
-    urgentItemCount,
-    urgentTotalPrs,
-    csBlockedCount,
-    csBlockedPrs,
+    googleUser,
+    hasSheetsAccessToken,
+    sheetConfig,
+    hasUnsyncedSheetChanges,
+    isSheetsBusy,
+    pendingSheetConfirmation,
+    signInWithGoogle,
+    signOutGoogle,
+    connectExistingSpreadsheet,
+    disconnectSpreadsheet,
+    requestCreateSpreadsheet,
+    requestSaveToSpreadsheet,
+    requestLoadFromSpreadsheet,
+    confirmPendingSheetAction,
+    cancelPendingSheetAction,
+    urgentItemCount: liveMetrics.urgentItemCount,
+    urgentTotalPrs: liveMetrics.urgentTotalPrs,
+    csBlockedCount: liveMetrics.csBlockedCount,
+    csBlockedPrs: liveMetrics.csBlockedPrs,
     materialRiskCount,
     totalBacklogPrs,
     maxClearanceGroup,
     yesterdayRecord,
     yesterdayAchievementPct,
     assignPicToOrder,
+    assignPicToLabelComponent,
     logOrderProgress,
     markOrderCompleted,
     markLabelComponentPrinted,
@@ -575,6 +1558,10 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     reallocateGroupCapacity,
     addDailyOutputEntry,
     updateDailyLossReason,
+    importParsedTrackingReport,
+    importDailyOutputReport,
+    importPrinterMaterialReport,
+    importPythonBundle,
     uploadTrackingReport,
     resetAllData,
   };

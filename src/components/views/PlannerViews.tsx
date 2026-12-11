@@ -1,16 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CAPACITY_LIMIT_DAYS, useControlSystem } from '../../context/ControlSystemContext';
 import { formatCompactJuta, formatIndonesianNumber } from '../../data/initialData';
 import { PrinterGroupId } from '../../types';
+import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { OrderLabelBreakdownPanel, OrderLabelInlineSummary } from '../OrderLabelBreakdown';
+import { PriorityBasisToggle } from '../PriorityBasisToggle';
 
 export function MendesakView() {
   const {
     orders,
     pics,
+    priorityBasisLabel,
     urgentItemCount,
     urgentTotalPrs,
     assignPicToOrder,
+    assignPicToLabelComponent,
     markOrderCompleted,
     logOrderProgress,
     markLabelComponentPrinted,
@@ -19,6 +23,12 @@ export function MendesakView() {
   const [filterType, setFilterType] = useState<'semua' | 'lewat-podd' | 'kritis'>('semua');
   const [search, setSearch] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 50;
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterType, search]);
 
   const urgentOrders = orders.filter((o) => {
     if (o.status === 'Selesai') return false;
@@ -31,11 +41,20 @@ export function MendesakView() {
         o.poNumber.toLowerCase().includes(q) ||
         o.soNumber.toLowerCase().includes(q) ||
         o.buyer.toLowerCase().includes(q) ||
+        formatBuyerDisplay(o).toLowerCase().includes(q) ||
+        o.styleCode.toLowerCase().includes(q) ||
+        (o.gpsCustNo?.toLowerCase().includes(q) ?? false) ||
+        (o.siCode?.toLowerCase().includes(q) ?? false) ||
+        (o.modelName?.toLowerCase().includes(q) ?? false) ||
         o.labelType.toLowerCase().includes(q)
       );
     }
     return true;
   });
+
+  const totalUrgentPages = Math.max(1, Math.ceil(urgentOrders.length / pageSize));
+  const safeUrgentPage = Math.min(page, totalUrgentPages);
+  const visibleUrgentOrders = urgentOrders.slice((safeUrgentPage - 1) * pageSize, safeUrgentPage * pageSize);
 
   return (
     <div className="flex flex-col gap-section">
@@ -43,17 +62,18 @@ export function MendesakView() {
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Daftar Mendesak</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Antrean kritis: <strong className="text-status-critical tabular-nums">{urgentItemCount} item</strong>{' '}
-            ({formatIndonesianNumber(urgentTotalPrs)} prs) lewat PODD atau mendekati deadline
+            Belum print kritis: <strong className="text-status-critical tabular-nums">{urgentItemCount} item</strong>{' '}
+            ({formatIndonesianNumber(urgentTotalPrs)} prs) lewat {priorityBasisLabel} atau mendekati deadline
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-gutter-sm">
+          <PriorityBasisToggle compact />
           <div className="inline-flex rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low">
             {(
               [
                 { id: 'semua', label: 'Semua' },
-                { id: 'lewat-podd', label: 'Lewat PODD' },
+                { id: 'lewat-podd', label: `Lewat ${priorityBasisLabel}` },
                 { id: 'kritis', label: 'Kritis ≤ 2 Hari' },
               ] as const
             ).map((tab) => (
@@ -102,20 +122,20 @@ export function MendesakView() {
                 <th className="py-2.5 px-3 font-medium">Buyer &amp; Label</th>
                 <th className="py-2.5 px-3 font-medium">Grup</th>
                 <th className="py-2.5 px-3 text-right font-medium">Sisa Cetak</th>
-                <th className="py-2.5 px-3 font-medium">PODD</th>
+                <th className="py-2.5 px-3 font-medium">{priorityBasisLabel}</th>
                 <th className="py-2.5 px-3 font-medium">PIC</th>
                 <th className="py-2.5 pl-3 text-right font-medium">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-              {urgentOrders.length === 0 ? (
+              {visibleUrgentOrders.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-light-on-surface-variant">
                     Tidak ada order mendesak yang cocok dengan filter ini.
                   </td>
                 </tr>
               ) : (
-                urgentOrders.map((ord) => {
+                visibleUrgentOrders.map((ord) => {
                   const remaining = Math.max(0, ord.qtyPrs - ord.printedPrs);
                   const isExpanded = Boolean(expandedIds[ord.id]);
                   const notReadyCount = (ord.labelBreakdown ?? []).filter(
@@ -131,7 +151,7 @@ export function MendesakView() {
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-semibold text-light-on-surface">
-                            {ord.buyer}
+                            {formatBuyerDisplay(ord)}
                             {ord.modelName ? ` · ${ord.modelName}` : ''}
                           </div>
                           <div className="text-light-on-surface-variant">{ord.labelType}</div>
@@ -159,23 +179,37 @@ export function MendesakView() {
                               ? 'Hari ini'
                               : `+${ord.daysDelta} hr`}
                           </span>
+                          <div className="text-xs text-light-on-surface-variant tabular-nums">
+                            {ord.priorityDate ?? ord.poddDate}
+                          </div>
                         </td>
                         <td className="py-3 px-3">
-                          <select
-                            aria-label={`Pilih PIC untuk ${ord.poNumber}`}
-                            value={ord.assignedPicId ?? ''}
-                            onChange={(e) => assignPicToOrder(ord.id, e.target.value)}
-                            className="rounded border border-light-outline-variant bg-light-surface-container-lowest px-2 py-1 text-xs text-light-on-surface focus:outline-none focus:border-brand-teal"
-                          >
-                            <option value="" disabled>
-                              Pilih PIC...
-                            </option>
-                            {pics.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} ({p.primaryGroup})
-                              </option>
-                            ))}
-                          </select>
+                          {(() => {
+                            const eligiblePics = pics.filter((p) => p.primaryGroup === ord.printerGroup);
+                            const validPicId =
+                              ord.assignedPicId && eligiblePics.some((p) => p.id === ord.assignedPicId)
+                                ? ord.assignedPicId
+                                : eligiblePics.length === 1
+                                ? eligiblePics[0].id
+                                : '';
+                            return (
+                              <select
+                                aria-label={`Pilih PIC untuk ${ord.poNumber}`}
+                                value={validPicId}
+                                onChange={(e) => assignPicToOrder(ord.id, e.target.value)}
+                                className="rounded border border-light-outline-variant bg-light-surface-container-lowest px-2 py-1 text-xs text-light-on-surface focus:outline-none focus:border-brand-teal"
+                              >
+                                <option value="" disabled>
+                                  Pilih PIC ({ord.printerGroup})...
+                                </option>
+                                {eligiblePics.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} ({p.primaryGroup})
+                                  </option>
+                                ))}
+                              </select>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 pl-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
@@ -214,6 +248,8 @@ export function MendesakView() {
                           <td colSpan={7} className="pb-4 pt-1 px-2">
                             <OrderLabelBreakdownPanel
                               order={ord}
+                              pics={pics}
+                              onAssignComponentPic={assignPicToLabelComponent}
                               onMarkPrinted={markLabelComponentPrinted}
                             />
                           </td>
@@ -226,15 +262,57 @@ export function MendesakView() {
             </tbody>
           </table>
         </div>
+
+        {totalUrgentPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-light-outline-variant text-xs text-light-on-surface-variant">
+            <span className="tabular-nums">
+              Menampilkan {(safeUrgentPage - 1) * pageSize + 1}–{Math.min(safeUrgentPage * pageSize, urgentOrders.length)} dari{' '}
+              {formatIndonesianNumber(urgentOrders.length)} PO
+            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeUrgentPage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Sebelumnya
+              </button>
+              <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
+                {safeUrgentPage} / {totalUrgentPages}
+              </span>
+              <button
+                type="button"
+                disabled={safeUrgentPage >= totalUrgentPages}
+                onClick={() => setPage((p) => Math.min(totalUrgentPages, p + 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 export function DeadlineLabelView() {
-  const { orders, markLabelComponentPrinted } = useControlSystem();
+  const {
+    orders,
+    pics,
+    priorityBasisLabel,
+    assignPicToLabelComponent,
+    markLabelComponentPrinted,
+  } = useControlSystem();
   const [windowFilter, setWindowFilter] = useState<'semua' | 'lewat' | '3hari' | '7hari'>('semua');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 50;
+
+  useEffect(() => {
+    setPage(1);
+  }, [windowFilter]);
 
   const sorted = [...orders]
     .filter((o) => o.status !== 'Selesai')
@@ -246,38 +324,45 @@ export function DeadlineLabelView() {
     })
     .sort((a, b) => a.daysDelta - b.daysDelta);
 
+  const totalDeadlinePages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const safeDeadlinePage = Math.min(page, totalDeadlinePages);
+  const visibleSorted = sorted.slice((safeDeadlinePage - 1) * pageSize, safeDeadlinePage * pageSize);
+
   return (
     <div className="flex flex-col gap-section">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Deadline Label</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Urutan deadline cetak label sebelum PODD packing
+            Urutan deadline cetak label berdasarkan jadwal {priorityBasisLabel}
           </p>
         </div>
 
-        <div className="inline-flex flex-wrap rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low">
-          {(
-            [
-              { id: 'semua', label: 'Semua' },
-              { id: 'lewat', label: 'Lewat PODD' },
-              { id: '3hari', label: '0–3 Hari' },
-              { id: '7hari', label: '4–7 Hari' },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setWindowFilter(f.id)}
-              className={`px-3 py-1.5 rounded-sm font-label text-label-sm whitespace-nowrap ${
-                windowFilter === f.id
-                  ? 'bg-light-surface-container-lowest text-light-on-surface'
-                  : 'text-light-on-surface-variant hover:text-light-on-surface'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-gutter-sm">
+          <PriorityBasisToggle compact />
+          <div className="inline-flex flex-wrap rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low">
+            {(
+              [
+                { id: 'semua', label: 'Semua' },
+                { id: 'lewat', label: `Lewat ${priorityBasisLabel}` },
+                { id: '3hari', label: '0–3 Hari' },
+                { id: '7hari', label: '4–7 Hari' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setWindowFilter(f.id)}
+                className={`px-3 py-1.5 rounded-sm font-label text-label-sm whitespace-nowrap ${
+                  windowFilter === f.id
+                    ? 'bg-light-surface-container-lowest text-light-on-surface'
+                    : 'text-light-on-surface-variant hover:text-light-on-surface'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
@@ -286,7 +371,7 @@ export function DeadlineLabelView() {
           <thead>
             <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
               <th className="py-2.5 pr-3 font-medium">Deadline Label</th>
-              <th className="py-2.5 px-3 font-medium">PODD Packing</th>
+              <th className="py-2.5 px-3 font-medium">Patokan {priorityBasisLabel}</th>
               <th className="py-2.5 px-3 font-medium">PO / Style</th>
               <th className="py-2.5 px-3 font-medium">Buyer, Material &amp; Sisa Label</th>
               <th className="py-2.5 px-3 font-medium">Grup</th>
@@ -295,8 +380,17 @@ export function DeadlineLabelView() {
             </tr>
           </thead>
           <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-            {sorted.map((ord) => {
-              const pct = Math.round((ord.printedPrs / ord.qtyPrs) * 100);
+            {visibleSorted.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-8 text-center text-light-on-surface-variant">
+                  {orders.length === 0
+                    ? 'Belum ada data PO yang di-upload.'
+                    : 'Tidak ada order aktif pada filter deadline ini.'}
+                </td>
+              </tr>
+            ) : (
+              visibleSorted.map((ord) => {
+              const pct = ord.qtyPrs > 0 ? Math.round((ord.printedPrs / ord.qtyPrs) * 100) : 0;
               const isExpanded = Boolean(expandedIds[ord.id]);
               const notReadyCount = (ord.labelBreakdown ?? []).filter(
                 (b) => b.status === 'Not ready'
@@ -309,7 +403,18 @@ export function DeadlineLabelView() {
                       {ord.deadlineLabelDate}
                     </td>
                     <td className="py-3 px-3 tabular-nums text-light-on-surface-variant whitespace-nowrap">
-                      {ord.poddDate}
+                      <div className="font-medium text-light-on-surface">
+                        {ord.priorityDate ?? ord.poddDate}
+                      </div>
+                      {priorityBasisLabel === 'LPD' ? (
+                        <div className="text-xs text-light-on-surface-variant">
+                          PODD {ord.poddDate}
+                        </div>
+                      ) : ord.lpdDate ? (
+                        <div className="text-xs text-light-on-surface-variant">
+                          LPD {ord.lpdDate}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-label text-label-lg text-light-on-surface tabular-nums">{ord.poNumber}</div>
@@ -317,7 +422,7 @@ export function DeadlineLabelView() {
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-semibold">
-                        {ord.buyer}
+                        {formatBuyerDisplay(ord)}
                         {ord.modelName ? ` · ${ord.modelName}` : ''}
                       </div>
                       <div className="text-xs text-light-on-surface-variant">{ord.materialCode}</div>
@@ -328,7 +433,9 @@ export function DeadlineLabelView() {
                       <div>
                         {formatIndonesianNumber(ord.printedPrs)} / {formatIndonesianNumber(ord.qtyPrs)}
                       </div>
-                      <div className="text-xs text-light-on-surface-variant">{ord.status}</div>
+                      <div className="text-xs text-light-on-surface-variant">
+                        {ord.status === 'Antre' ? 'Belum Print' : ord.status}
+                      </div>
                       <div className="w-24 ml-auto h-1.5 bg-light-surface-container-low rounded-xs mt-1 overflow-hidden">
                         <div className="h-full bg-brand-teal" style={{ width: `${pct}%` }} />
                       </div>
@@ -354,6 +461,8 @@ export function DeadlineLabelView() {
                       <td colSpan={7} className="pb-4 pt-1 px-2">
                         <OrderLabelBreakdownPanel
                           order={ord}
+                          pics={pics}
+                          onAssignComponentPic={assignPicToLabelComponent}
                           onMarkPrinted={markLabelComponentPrinted}
                         />
                       </td>
@@ -361,9 +470,39 @@ export function DeadlineLabelView() {
                   )}
                 </React.Fragment>
               );
-            })}
+            }))}
           </tbody>
         </table>
+
+        {totalDeadlinePages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-3 border-t border-light-outline-variant text-xs text-light-on-surface-variant">
+            <span className="tabular-nums">
+              Menampilkan {(safeDeadlinePage - 1) * pageSize + 1}–{Math.min(safeDeadlinePage * pageSize, sorted.length)} dari{' '}
+              {formatIndonesianNumber(sorted.length)} PO
+            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeDeadlinePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Sebelumnya
+              </button>
+              <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
+                {safeDeadlinePage} / {totalDeadlinePages}
+              </span>
+              <button
+                type="button"
+                disabled={safeDeadlinePage >= totalDeadlinePages}
+                onClick={() => setPage((p) => Math.min(totalDeadlinePages, p + 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -386,102 +525,116 @@ export function JadwalTargetView() {
       <header>
         <h1 className="font-headline text-headline-lg text-light-on-surface">Jadwal &amp; Target Kapasitas</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
-          Beban antrean per grup printer dan simulasi pengalihan beban kerja (batas ideal {CAPACITY_LIMIT_DAYS} hari kerja)
+          Sisa belum print per grup printer dan simulasi pengalihan beban kerja (batas ideal {CAPACITY_LIMIT_DAYS} hari kerja)
         </p>
       </header>
 
-      <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
-        {printerGroups.map((grp) => {
-          const overload = grp.queueDays > CAPACITY_LIMIT_DAYS;
-          return (
-            <article
-              key={grp.id}
-              className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
-            >
-              <span className="font-headline text-headline-md text-light-on-surface">{grp.name}</span>
-              <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">{grp.queueDays} hr</p>
-              <p className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
-                Antrean: {formatCompactJuta(grp.queuePrs)} prs
+      {printerGroups.length === 0 ? (
+        <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center text-body-sm text-light-on-surface-variant">
+          Belum ada data kapasitas grup printer. Upload data di menu Update Data terlebih dahulu.
+        </section>
+      ) : (
+        <>
+          <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
+            {printerGroups.map((grp) => {
+              const overload = grp.queueDays > CAPACITY_LIMIT_DAYS;
+              return (
+                <article
+                  key={grp.id}
+                  className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+                >
+                  <span className="font-headline text-headline-md text-light-on-surface">{grp.name}</span>
+                  <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">{grp.queueDays} hr</p>
+                  <p className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
+                    Belum print: {formatCompactJuta(grp.queuePrs)} prs
+                  </p>
+                  <div className="pt-2 border-t border-light-outline-variant flex items-center justify-between text-xs">
+                    <span className="text-light-on-surface-variant tabular-nums">
+                      {grp.machinesActive}/{grp.machinesTotal} mesin · {formatIndonesianNumber(grp.dailyCapacityPrs)}/hr
+                    </span>
+                    <span className={overload ? 'font-semibold text-status-critical' : 'font-semibold text-status-safe'}>
+                      {overload ? `+${grp.queueDays - CAPACITY_LIMIT_DAYS} hr` : 'Aman'}
+                    </span>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+
+          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+            <div>
+              <h2 className="font-headline text-headline-md text-light-on-surface">Alihkan Beban Antar Grup</h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Pindahkan batch yang kompatibel dari grup overload ke grup yang kapasitasnya masih longgar
               </p>
-              <div className="pt-2 border-t border-light-outline-variant flex items-center justify-between text-xs">
-                <span className="text-light-on-surface-variant tabular-nums">
-                  {grp.machinesActive}/{grp.machinesTotal} mesin · {formatIndonesianNumber(grp.dailyCapacityPrs)}/hr
-                </span>
-                <span className={overload ? 'font-semibold text-status-critical' : 'font-semibold text-status-safe'}>
-                  {overload ? `+${grp.queueDays - CAPACITY_LIMIT_DAYS} hr` : 'Aman'}
-                </span>
-              </div>
-            </article>
-          );
-        })}
-      </section>
+            </div>
 
-      <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-        <div>
-          <h2 className="font-headline text-headline-md text-light-on-surface">Alihkan Beban Antar Grup</h2>
-          <p className="font-body text-body-sm text-light-on-surface-variant">
-            Pindahkan batch yang kompatibel dari grup overload ke grup yang kapasitasnya masih longgar
-          </p>
-        </div>
+            <form onSubmit={handleTransfer} className="grid grid-cols-1 sm:grid-cols-4 gap-gutter-md items-end">
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-light-on-surface-variant">Dari Grup</span>
+                <select
+                  value={fromGroup}
+                  onChange={(e) => setFromGroup(e.target.value as PrinterGroupId)}
+                  className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm"
+                >
+                  {printerGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.queueDays} hr)
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-        <form onSubmit={handleTransfer} className="grid grid-cols-1 sm:grid-cols-4 gap-gutter-md items-end">
-          <label className="flex flex-col gap-1">
-            <span className="font-label text-label-sm text-light-on-surface-variant">Dari Grup</span>
-            <select
-              value={fromGroup}
-              onChange={(e) => setFromGroup(e.target.value as PrinterGroupId)}
-              className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm"
-            >
-              {printerGroups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.queueDays} hr)
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-light-on-surface-variant">Ke Grup Tujuan</span>
+                <select
+                  value={toGroup}
+                  onChange={(e) => setToGroup(e.target.value as PrinterGroupId)}
+                  className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm"
+                >
+                  {printerGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.queueDays} hr)
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="flex flex-col gap-1">
-            <span className="font-label text-label-sm text-light-on-surface-variant">Ke Grup Tujuan</span>
-            <select
-              value={toGroup}
-              onChange={(e) => setToGroup(e.target.value as PrinterGroupId)}
-              className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm"
-            >
-              {printerGroups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.queueDays} hr)
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-light-on-surface-variant">Jumlah (prs)</span>
+                <input
+                  type="number"
+                  min={10000}
+                  step={10000}
+                  value={amountPrs}
+                  onChange={(e) => setAmountPrs(Number(e.target.value))}
+                  className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm tabular-nums"
+                />
+              </label>
 
-          <label className="flex flex-col gap-1">
-            <span className="font-label text-label-sm text-light-on-surface-variant">Jumlah (prs)</span>
-            <input
-              type="number"
-              min={10000}
-              step={10000}
-              value={amountPrs}
-              onChange={(e) => setAmountPrs(Number(e.target.value))}
-              className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm tabular-nums"
-            />
-          </label>
-
-          <button
-            type="submit"
-            disabled={fromGroup === toGroup || amountPrs <= 0}
-            className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap"
-          >
-            Alihkan Beban
-          </button>
-        </form>
-      </section>
+              <button
+                type="submit"
+                disabled={fromGroup === toGroup || amountPrs <= 0}
+                className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap"
+              >
+                Alihkan Beban
+              </button>
+            </form>
+          </section>
+        </>
+      )}
     </div>
   );
 }
 
 export function PenugasanPicView() {
   const { pics, orders, assignPicToOrder, setSelectedPicId, setActiveSection } = useControlSystem();
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 50;
+  const activeOrders = orders.filter((o) => o.status !== 'Selesai');
+  const totalPages = Math.max(1, Math.ceil(activeOrders.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visibleActiveOrders = activeOrders.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="flex flex-col gap-section">
@@ -492,9 +645,21 @@ export function PenugasanPicView() {
         </p>
       </header>
 
-      <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
-        {pics.map((pic) => {
-          const assignedOrders = orders.filter((o) => o.assignedPicId === pic.id && o.status !== 'Selesai');
+      {pics.length === 0 ? (
+        <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center text-body-sm text-light-on-surface-variant">
+          Belum ada data operator PIC. Upload laporan Printer &amp; Material atau file JSON Python ETL di menu Update Data.
+        </section>
+      ) : (
+        <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
+          {pics.map((pic) => {
+          const assignedOrders = orders.filter(
+            (o) =>
+              o.status !== 'Selesai' &&
+              (o.assignedPicId === pic.id ||
+                (o.labelBreakdown ?? []).some(
+                  (b) => b.status === 'Not ready' && b.assignedPicId === pic.id
+                ))
+          );
           const pct = Math.min(100, Math.round((pic.todayOutputPrs / pic.dailyTargetPrs) * 100));
           return (
             <article
@@ -539,7 +704,8 @@ export function PenugasanPicView() {
             </article>
           );
         })}
-      </section>
+        </section>
+      )}
 
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
         <h2 className="font-headline text-headline-md text-light-on-surface">Penugasan Order Aktif</h2>
@@ -555,27 +721,40 @@ export function PenugasanPicView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-              {orders
-                .filter((o) => o.status !== 'Selesai')
-                .map((ord) => (
+              {visibleActiveOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-light-on-surface-variant">
+                    Belum ada order aktif yang perlu ditugaskan.
+                  </td>
+                </tr>
+              ) : (
+                visibleActiveOrders.map((ord) => {
+                const eligiblePics = pics.filter((p) => p.primaryGroup === ord.printerGroup);
+                const validPicId =
+                  ord.assignedPicId && eligiblePics.some((p) => p.id === ord.assignedPicId)
+                    ? ord.assignedPicId
+                    : eligiblePics.length === 1
+                    ? eligiblePics[0].id
+                    : '';
+                return (
                   <tr key={ord.id}>
                     <td className="py-2.5 pr-3 font-label text-label-lg tabular-nums">{ord.poNumber}</td>
                     <td className="py-2.5 px-3">
-                      {ord.buyer} — {ord.labelType}
+                      {formatBuyerDisplay(ord)} — {ord.labelType}
                     </td>
                     <td className="py-2.5 px-3 font-label text-label-sm">{ord.printerGroup}</td>
                     <td className="py-2.5 px-3 text-right tabular-nums">{formatIndonesianNumber(ord.qtyPrs)}</td>
                     <td className="py-2.5 pl-3">
                       <select
                         aria-label={`Tugaskan PIC untuk ${ord.poNumber}`}
-                        value={ord.assignedPicId ?? ''}
+                        value={validPicId}
                         onChange={(e) => assignPicToOrder(ord.id, e.target.value)}
                         className="rounded border border-light-outline-variant bg-light-surface px-2.5 py-1 text-xs"
                       >
                         <option value="" disabled>
-                          Belum ada PIC
+                          Pilih PIC ({ord.printerGroup})...
                         </option>
-                        {pics.map((p) => (
+                        {eligiblePics.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name} ({p.primaryGroup})
                           </option>
@@ -583,18 +762,54 @@ export function PenugasanPicView() {
                       </select>
                     </td>
                   </tr>
-                ))}
+                );
+              }))}
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-light-outline-variant text-xs text-light-on-surface-variant">
+            <span className="tabular-nums">
+              Menampilkan {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, activeOrders.length)} dari{' '}
+              {formatIndonesianNumber(activeOrders.length)} PO aktif
+            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Sebelumnya
+              </button>
+              <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );
 }
 
 export function SpecialLabelView() {
-  const { orders, csBlockedCount, csBlockedPrs, escalateOrResolveCs } = useControlSystem();
+  const { orders, priorityBasisLabel, csBlockedCount, csBlockedPrs, escalateOrResolveCs } = useControlSystem();
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 50;
   const specialOrders = orders.filter((o) => o.isSpecialLabel);
+  const totalPages = Math.max(1, Math.ceil(specialOrders.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visibleSpecialOrders = specialOrders.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="flex flex-col gap-section">
@@ -612,7 +827,7 @@ export function SpecialLabelView() {
             {formatIndonesianNumber(csBlockedPrs)} prs ({csBlockedCount} order)
           </p>
           <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
-            Perlu eskalasi ke tim CS buyer agar tidak melewati jadwal PODD.
+            Perlu eskalasi ke tim CS buyer agar tidak melewati jadwal {priorityBasisLabel}.
           </p>
         </article>
 
@@ -636,20 +851,29 @@ export function SpecialLabelView() {
                 <th className="py-2.5 pr-3 font-medium">PO / SO</th>
                 <th className="py-2.5 px-3 font-medium">Buyer &amp; Detail Label</th>
                 <th className="py-2.5 px-3 text-right font-medium">Qty (prs)</th>
-                <th className="py-2.5 px-3 font-medium">Sisa PODD</th>
+                <th className="py-2.5 px-3 font-medium">Sisa {priorityBasisLabel}</th>
                 <th className="py-2.5 px-3 font-medium">Status CS</th>
                 <th className="py-2.5 pl-3 text-right font-medium">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-              {specialOrders.map((ord) => (
+              {visibleSpecialOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-light-on-surface-variant">
+                    {orders.length === 0
+                      ? 'Belum ada data PO yang di-upload.'
+                      : 'Tidak ada order special label.'}
+                  </td>
+                </tr>
+              ) : (
+                visibleSpecialOrders.map((ord) => (
                 <tr key={ord.id}>
                   <td className="py-3 pr-3">
                     <div className="font-label text-label-lg tabular-nums">{ord.poNumber}</div>
                     <div className="text-light-on-surface-variant tabular-nums">{ord.soNumber}</div>
                   </td>
                   <td className="py-3 px-3">
-                    <div className="font-semibold text-light-on-surface">{ord.buyer}</div>
+                    <div className="font-semibold text-light-on-surface">{formatBuyerDisplay(ord)}</div>
                     <div className="text-light-on-surface-variant">{ord.labelType}</div>
                     {ord.notes && <div className="text-xs text-status-warning mt-0.5">{ord.notes}</div>}
                   </td>
@@ -687,10 +911,40 @@ export function SpecialLabelView() {
                     )}
                   </td>
                 </tr>
-              ))}
+              )))}
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-light-outline-variant text-xs text-light-on-surface-variant">
+            <span className="tabular-nums">
+              Menampilkan {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, specialOrders.length)} dari{' '}
+              {formatIndonesianNumber(specialOrders.length)} batch
+            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Sebelumnya
+              </button>
+              <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

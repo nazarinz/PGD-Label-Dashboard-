@@ -1,8 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { DAILY_CAPACITY_TARGET_PRS, useControlSystem } from '../../context/ControlSystemContext';
-import { formatIndonesianNumber, LABEL_CATEGORIES } from '../../data/initialData';
-import { LabelCategoryKey, PrinterGroupId } from '../../types';
+import { formatIndonesianNumber, LABEL_CATEGORIES, TODAY_LABEL } from '../../data/initialData';
+import { LabelCategoryKey, PrinterGroupId, PythonDashboardBundle, ValidationIssue } from '../../types';
+import {
+  ParsedDailyOutputResult,
+  ParsedPrinterMaterialResult,
+  ParsedTrackingResult,
+  parseDailyOutputExcel,
+  parsePrinterMaterialExcel,
+  parsePythonBundleJson,
+  parseTrackingFile,
+  projectOrderForPriorityBasis,
+} from '../../utils/trackingParser';
+import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { OrderLabelBreakdownPanel, OrderLabelInlineSummary } from '../OrderLabelBreakdown';
+import { PriorityBasisToggle } from '../PriorityBasisToggle';
+import { GoogleSignInButton } from '../GoogleSignInButton';
 
 export function OutputHarianView() {
   const { dailyOutputs, addDailyOutputEntry } = useControlSystem();
@@ -29,7 +42,9 @@ export function OutputHarianView() {
 
       {/* Input Output Form */}
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-        <h2 className="font-headline text-headline-md text-light-on-surface">Input Output Hari Ini (07 Des 2026)</h2>
+        <h2 className="font-headline text-headline-md text-light-on-surface">
+          Input Output Hari Ini ({TODAY_LABEL})
+        </h2>
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-gutter-md items-end">
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-sm text-light-on-surface-variant">Grup Printer</span>
@@ -105,7 +120,14 @@ export function OutputHarianView() {
             </tr>
           </thead>
           <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-            {[...dailyOutputs].reverse().map((day) => {
+            {dailyOutputs.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="py-8 text-center text-light-on-surface-variant">
+                  Belum ada data output harian. Upload laporan Daily Output di menu Update Data atau input output hari ini di atas.
+                </td>
+              </tr>
+            ) : (
+              [...dailyOutputs].reverse().map((day) => {
               const pct = Math.round((day.outputPrs / day.targetPrs) * 100);
               return (
                 <tr key={day.isoDate} className="hover:bg-light-surface-container-low/60">
@@ -140,7 +162,7 @@ export function OutputHarianView() {
                   <td className="py-2.5 pl-3 text-light-on-surface-variant">{day.note}</td>
                 </tr>
               );
-            })}
+            }))}
           </tbody>
         </table>
       </section>
@@ -205,7 +227,16 @@ export function StokMaterialView() {
             </tr>
           </thead>
           <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-            {visibleMaterials.map((mat) => {
+            {visibleMaterials.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-8 text-center text-light-on-surface-variant">
+                  {materials.length === 0
+                    ? 'Belum ada data stok material. Upload laporan Printer & Material di menu Update Data.'
+                    : 'Tidak ada material dengan estimasi stok di bawah 3 hari kerja.'}
+                </td>
+              </tr>
+            ) : (
+              visibleMaterials.map((mat) => {
               const isCritical = mat.daysRemaining < 3;
               const restockAmount = mat.dailyBurn * 5;
               return (
@@ -267,7 +298,7 @@ export function StokMaterialView() {
                   </td>
                 </tr>
               );
-            })}
+            }))}
           </tbody>
         </table>
       </section>
@@ -279,14 +310,23 @@ export function TrackingSearchView() {
   const {
     orders,
     pics,
+    priorityDateBasis,
+    priorityBasisLabel,
     labelCategoryFilter,
     setLabelCategoryFilter,
+    assignPicToLabelComponent,
     markLabelComponentPrinted,
   } = useControlSystem();
   const [query, setQuery] = useState('');
   const [groupFilter, setGroupFilter] = useState<'Semua' | PrinterGroupId>('Semua');
   const [onlyNotReady, setOnlyNotReady] = useState<boolean>(false);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 50;
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, groupFilter, onlyNotReady, labelCategoryFilter]);
 
   const toggleExpanded = (orderId: string) => {
     setExpandedOrderIds((prev) => ({ ...prev, [orderId]: !prev[orderId] }));
@@ -317,7 +357,10 @@ export function TrackingSearchView() {
       o.poNumber.toLowerCase().includes(q) ||
       o.soNumber.toLowerCase().includes(q) ||
       o.buyer.toLowerCase().includes(q) ||
+      formatBuyerDisplay(o).toLowerCase().includes(q) ||
       o.styleCode.toLowerCase().includes(q) ||
+      (o.gpsCustNo?.toLowerCase().includes(q) ?? false) ||
+      (o.siCode?.toLowerCase().includes(q) ?? false) ||
       (o.modelName?.toLowerCase().includes(q) ?? false) ||
       (o.articleNo?.toLowerCase().includes(q) ?? false) ||
       (o.line?.toLowerCase().includes(q) ?? false) ||
@@ -325,6 +368,10 @@ export function TrackingSearchView() {
       matchesBreakdown
     );
   });
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const visibleOrders = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const totalNotReadyInFiltered = filtered.reduce(
     (sum, o) => sum + (o.labelBreakdown ?? []).filter((b) => b.status === 'Not ready').length,
@@ -337,12 +384,16 @@ export function TrackingSearchView() {
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Tracking PO / SO</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Cari status cetak, PODD, detail item label (Size, Shoebox, RFID, Special), dan PIC
+            Cari status cetak, {priorityBasisLabel}, detail item label (Size, Shoebox, RFID, Special), dan PIC
           </p>
         </div>
-        <p className="font-label text-label-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
-          {filtered.length} PO · <strong className="text-status-critical">{totalNotReadyInFiltered} item Not ready</strong>
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <PriorityBasisToggle compact />
+          <p className="font-label text-label-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
+            {formatIndonesianNumber(filtered.length)} PO ·{' '}
+            <strong className="text-status-critical">{formatIndonesianNumber(totalNotReadyInFiltered)} item Not ready</strong>
+          </p>
+        </div>
       </header>
 
       <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
@@ -409,21 +460,29 @@ export function TrackingSearchView() {
                 <th className="py-2.5 px-3 font-medium">Buyer, Model &amp; Breakdown Sisa Label</th>
                 <th className="py-2.5 px-3 font-medium">Grup</th>
                 <th className="py-2.5 px-3 text-right font-medium">Cetak / Total</th>
-                <th className="py-2.5 px-3 font-medium">PODD / LPD</th>
+                <th className="py-2.5 px-3 font-medium">
+                  {priorityDateBasis === 'lpd' ? 'LPD / PODD' : 'PODD / LPD'}
+                </th>
                 <th className="py-2.5 px-3 font-medium">PIC</th>
                 <th className="py-2.5 pl-3 text-right font-medium">Detail</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-              {filtered.length === 0 ? (
+              {visibleOrders.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-light-on-surface-variant">
                     Tidak ada PO/SO yang cocok dengan filter ini.
                   </td>
                 </tr>
               ) : (
-                filtered.map((ord) => {
-                  const picName = pics.find((p) => p.id === ord.assignedPicId)?.name ?? 'Belum ditugaskan';
+                visibleOrders.map((ord) => {
+                  const eligibleOrderPics = pics.filter((p) => p.primaryGroup === ord.printerGroup);
+                  const assignedPic = eligibleOrderPics.find((p) => p.id === ord.assignedPicId);
+                  const picName =
+                    assignedPic?.name ??
+                    (eligibleOrderPics.length === 1
+                      ? eligibleOrderPics[0].name
+                      : `Belum ditugaskan (${ord.printerGroup})`);
                   const isExpanded = Boolean(expandedOrderIds[ord.id]);
                   const notReadyCount = (ord.labelBreakdown ?? []).filter(
                     (b) => b.status === 'Not ready'
@@ -441,11 +500,19 @@ export function TrackingSearchView() {
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-semibold text-light-on-surface">
-                            {ord.buyer} · <span className="tabular-nums">{ord.styleCode}</span>
+                            {formatBuyerDisplay(ord)} · <span className="tabular-nums">{ord.styleCode}</span>
                             {ord.modelName && (
                               <span className="font-normal text-light-on-surface-variant">
                                 {' '}
                                 · {ord.modelName} ({ord.articleNo})
+                              </span>
+                            )}
+                            {(ord.gpsCustNo || ord.siCode) && (
+                              <span className="font-normal text-light-on-surface-variant tabular-nums">
+                                {' '}
+                                · {ord.gpsCustNo ? `GPS ${ord.gpsCustNo}` : ''}
+                                {ord.gpsCustNo && ord.siCode ? ' · ' : ''}
+                                {ord.siCode ? `SI ${ord.siCode}` : ''}
                               </span>
                             )}
                           </div>
@@ -466,12 +533,27 @@ export function TrackingSearchView() {
                           <div className="font-semibold text-light-on-surface">
                             {formatIndonesianNumber(ord.printedPrs)} / {formatIndonesianNumber(ord.qtyPrs)}
                           </div>
-                          <div className="text-xs text-light-on-surface-variant">{ord.status}</div>
+                          <div className="text-xs text-light-on-surface-variant">
+                            {ord.status === 'Antre' ? 'Belum Print' : ord.status}
+                          </div>
                         </td>
                         <td className="py-3 px-3 tabular-nums whitespace-nowrap">
-                          <div>{ord.poddDate}</div>
-                          {ord.lpdDate && (
-                            <div className="text-xs text-light-on-surface-variant">LPD {ord.lpdDate}</div>
+                          {priorityDateBasis === 'lpd' ? (
+                            <>
+                              <div className="font-medium text-light-on-surface">
+                                {ord.lpdDate ? `LPD ${ord.lpdDate}` : `PODD ${ord.poddDate}`}
+                              </div>
+                              <div className="text-xs text-light-on-surface-variant">
+                                {ord.lpdDate ? `PODD ${ord.poddDate}` : 'LPD kosong · fallback PODD'}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="font-medium text-light-on-surface">PODD {ord.poddDate}</div>
+                              {ord.lpdDate && (
+                                <div className="text-xs text-light-on-surface-variant">LPD {ord.lpdDate}</div>
+                              )}
+                            </>
                           )}
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap">{picName}</td>
@@ -495,6 +577,8 @@ export function TrackingSearchView() {
                           <td colSpan={7} className="pb-4 pt-1 px-2">
                             <OrderLabelBreakdownPanel
                               order={ord}
+                              pics={pics}
+                              onAssignComponentPic={assignPicToLabelComponent}
                               onMarkPrinted={markLabelComponentPrinted}
                               highlightCategory={labelCategoryFilter}
                             />
@@ -508,30 +592,147 @@ export function TrackingSearchView() {
             </tbody>
           </table>
         </div>
+
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-light-outline-variant text-xs text-light-on-surface-variant">
+            <span className="tabular-nums">
+              Menampilkan {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filtered.length)} dari{' '}
+              {formatIndonesianNumber(filtered.length)} PO
+            </span>
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Sebelumnya
+              </button>
+              <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
+type UploadSourceMode = 'python-json' | 'excel-harian';
+type ExcelKind = 'tracking' | 'daily' | 'printer';
+
 export function DataUpdateView() {
-  const { adjustments, uploadHistory, uploadTrackingReport, resetAllData } = useControlSystem();
+  const {
+    adjustments,
+    uploadHistory,
+    pics,
+    priorityDateBasis,
+    priorityBasisLabel,
+    googleUser,
+    hasSheetsAccessToken,
+    sheetConfig,
+    hasUnsyncedSheetChanges,
+    isSheetsBusy,
+    signInWithGoogle,
+    signOutGoogle,
+    connectExistingSpreadsheet,
+    disconnectSpreadsheet,
+    requestCreateSpreadsheet,
+    requestSaveToSpreadsheet,
+    requestLoadFromSpreadsheet,
+    importParsedTrackingReport,
+    importDailyOutputReport,
+    importPrinterMaterialReport,
+    importPythonBundle,
+    resetAllData,
+    showToast,
+  } = useControlSystem();
+
+  const [sourceMode, setSourceMode] = useState<UploadSourceMode>('python-json');
+  const [excelKind, setExcelKind] = useState<ExcelKind>('tracking');
   const [selectedFileName, setSelectedFileName] = useState<string>('');
-  const [parsedRows, setParsedRows] = useState<number>(6742);
+  const [parsedTracking, setParsedTracking] = useState<ParsedTrackingResult | null>(null);
+  const [parsedDaily, setParsedDaily] = useState<ParsedDailyOutputResult | null>(null);
+  const [parsedPrinter, setParsedPrinter] = useState<ParsedPrinterMaterialResult | null>(null);
+  const [parsedBundle, setParsedBundle] = useState<PythonDashboardBundle | null>(null);
+  const [validationIssues, setValidationIssues] = useState<ValidationIssue[]>([]);
+  const [parseError, setParseError] = useState<string>('');
+  const [isParsing, setIsParsing] = useState<boolean>(false);
+  const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [sheetInput, setSheetInput] = useState<string>('');
+  const [newSheetTitle, setNewSheetTitle] = useState<string>('Label Print Control - Data Produksi');
+
+  const clearSelection = () => {
+    setSelectedFileName('');
+    setParsedTracking(null);
+    setParsedDaily(null);
+    setParsedPrinter(null);
+    setParsedBundle(null);
+    setValidationIssues([]);
+    setParseError('');
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    clearSelection();
     setSelectedFileName(file.name);
-    if (file.name.endsWith('.csv') || file.name.endsWith('.tsv')) {
-      try {
-        const text = await file.text();
-        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        setParsedRows(Math.max(1, lines.length - 1));
-      } catch {
-        setParsedRows(6742);
+    setIsParsing(true);
+
+    try {
+      if (file.name.toLowerCase().endsWith('.json') || sourceMode === 'python-json') {
+        const bundle = await parsePythonBundleJson(file);
+        setParsedBundle(bundle);
+        setValidationIssues(bundle.validationIssues ?? []);
+      } else if (excelKind === 'tracking') {
+        const res = await parseTrackingFile(file);
+        setParsedTracking(res);
+        setValidationIssues(res.validationIssues);
+      } else if (excelKind === 'daily') {
+        const res = await parseDailyOutputExcel(file, pics);
+        setParsedDaily(res);
+        setValidationIssues(res.validationIssues);
+      } else {
+        const res = await parsePrinterMaterialExcel(file);
+        setParsedPrinter(res);
+        setValidationIssues(res.validationIssues);
       }
-    } else {
-      setParsedRows(6742);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca file.';
+      setParseError(msg);
+      showToast(msg, 'warning');
+    } finally {
+      setIsParsing(false);
+    }
+  };
+
+  const hasReadyData = Boolean(parsedBundle || parsedTracking || parsedDaily || parsedPrinter);
+
+  const handleConfirmImport = async () => {
+    if (!hasReadyData || !selectedFileName || isImporting) return;
+    setIsImporting(true);
+    try {
+      if (parsedBundle) {
+        await importPythonBundle(selectedFileName, parsedBundle);
+      } else if (parsedTracking) {
+        await importParsedTrackingReport(selectedFileName, parsedTracking);
+      } else if (parsedDaily) {
+        await importDailyOutputReport(selectedFileName, parsedDaily);
+      } else if (parsedPrinter) {
+        await importPrinterMaterialReport(selectedFileName, parsedPrinter);
+      }
+      clearSelection();
+    } finally {
+      setIsImporting(false);
     }
   };
 
@@ -539,9 +740,9 @@ export function DataUpdateView() {
     <div className="flex flex-col gap-section">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
         <div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">Update Data Tracking</h1>
+          <h1 className="font-headline text-headline-lg text-light-on-surface">Update Data &amp; Google Sheets</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Upload Tracking Report PPIC terbaru agar data antrean, PODD, dan prioritas PIC tetap akurat
+            Import hasil proses Python ETL (dashboard_bundle.json) atau upload 3 laporan Excel harian, lalu simpan ke Google Sheets
           </p>
         </div>
         <button
@@ -549,47 +750,463 @@ export function DataUpdateView() {
           onClick={resetAllData}
           className="px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container-low font-label text-label-sm text-light-on-surface self-start"
         >
-          Reset ke Baseline (04 Nov)
+          Kosongkan Semua Data
         </button>
       </header>
 
+      {/* Google Sheets Storage & Sync Card */}
+      <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-headline text-headline-md text-light-on-surface">
+              Penyimpanan Google Sheets
+            </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Simpan dan muat seluruh tabel produksi (Orders, Output Harian, Material, PIC, Riwayat Upload) langsung di spreadsheet Google Anda
+            </p>
+          </div>
+          {googleUser && (
+            <div className="flex items-center gap-3">
+              <span className="font-body text-body-sm text-light-on-surface-variant">
+                {googleUser.displayName || googleUser.email}
+              </span>
+              <button
+                type="button"
+                onClick={() => void signOutGoogle()}
+                disabled={isSheetsBusy}
+                className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low font-label text-label-sm text-light-on-surface"
+              >
+                Keluar
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!googleUser || !hasSheetsAccessToken ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded border border-light-outline-variant bg-light-surface p-4">
+            <div className="flex flex-col gap-1 max-w-xl">
+              <strong className="font-label text-label-lg text-light-on-surface">
+                {googleUser
+                  ? 'Perbarui Sesi Google Sheets'
+                  : 'Masuk untuk Menghubungkan Google Sheets'}
+              </strong>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                {googleUser
+                  ? 'Halaman dimuat ulang — klik tombol di samping untuk mengaktifkan kembali akses Google Sheets.'
+                  : 'Gunakan akun Google Anda untuk membuat atau menghubungkan spreadsheet penyimpanan data produksi.'}
+              </p>
+            </div>
+            <GoogleSignInButton
+              onClick={() => void signInWithGoogle()}
+              disabled={isSheetsBusy}
+              label={googleUser ? 'Hubungkan Ulang Google Sheets' : 'Sign in with Google'}
+            />
+          </div>
+        ) : sheetConfig ? (
+          <div className="flex flex-col gap-3 rounded border border-light-outline-variant bg-light-surface p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-headline text-title-sm text-light-on-surface">
+                    {sheetConfig.spreadsheetTitle}
+                  </span>
+                  <span
+                    className={`font-label text-label-sm ${
+                      hasUnsyncedSheetChanges ? 'text-status-warning' : 'text-status-safe'
+                    }`}
+                  >
+                    {hasUnsyncedSheetChanges
+                      ? '· Ada perubahan lokal belum disimpan'
+                      : '· Tersinkron'}
+                  </span>
+                </div>
+                <span className="font-mono-num text-[11px] text-light-on-surface-variant break-all">
+                  ID: {sheetConfig.spreadsheetId}
+                  {sheetConfig.lastSyncedAt
+                    ? ` · Terakhir disimpan: ${new Date(sheetConfig.lastSyncedAt).toLocaleString('id-ID')}`
+                    : ''}
+                </span>
+              </div>
+              <a
+                href={`https://docs.google.com/spreadsheets/d/${sheetConfig.spreadsheetId}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface-container-low hover:border-brand-teal font-label text-label-sm text-brand-teal"
+              >
+                <span>Buka Google Sheets</span>
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                  open_in_new
+                </span>
+              </a>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isSheetsBusy}
+                onClick={() =>
+                  requestSaveToSpreadsheet('Simpan seluruh data dashboard saat ini ke Google Sheets?')
+                }
+                className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity"
+              >
+                Simpan ke Google Sheets
+              </button>
+              <button
+                type="button"
+                disabled={isSheetsBusy}
+                onClick={() => void requestLoadFromSpreadsheet()}
+                className="px-4 py-2 rounded border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-sm text-light-on-surface disabled:opacity-40"
+              >
+                Muat dari Spreadsheet
+              </button>
+              <button
+                type="button"
+                disabled={isSheetsBusy}
+                onClick={disconnectSpreadsheet}
+                className="px-3 py-2 rounded border border-light-outline-variant bg-light-surface hover:text-status-critical font-label text-label-sm text-light-on-surface-variant disabled:opacity-40"
+              >
+                Putuskan Tautan
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded border border-light-outline-variant bg-light-surface p-4 flex flex-col gap-3">
+              <strong className="font-label text-label-lg text-light-on-surface">
+                Buat Spreadsheet Baru
+              </strong>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Otomatis membuat file Google Sheets dengan 7 tab terstruktur (Orders, PrinterGroups, DailyOutputs, MaterialStocks, PicOperators, UploadHistory, Settings).
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={newSheetTitle}
+                  onChange={(e) => setNewSheetTitle(e.target.value)}
+                  placeholder="Nama spreadsheet baru"
+                  className="flex-1 px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:outline-none focus:border-brand-teal"
+                />
+                <button
+                  type="button"
+                  disabled={isSheetsBusy || !newSheetTitle.trim()}
+                  onClick={() => requestCreateSpreadsheet(newSheetTitle.trim())}
+                  className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 whitespace-nowrap"
+                >
+                  Buat Spreadsheet Baru
+                </button>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!sheetInput.trim()) return;
+                const ok = await connectExistingSpreadsheet(sheetInput);
+                if (ok) setSheetInput('');
+              }}
+              className="rounded border border-light-outline-variant bg-light-surface p-4 flex flex-col gap-3"
+            >
+              <strong className="font-label text-label-lg text-light-on-surface">
+                Hubungkan Spreadsheet yang Sudah Ada
+              </strong>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Tempelkan URL lengkap Google Sheets atau Spreadsheet ID Anda untuk memuat atau menyinkronkan data.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={sheetInput}
+                  onChange={(e) => setSheetInput(e.target.value)}
+                  placeholder="https://docs.google.com/spreadsheets/d/..."
+                  className="flex-1 px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest font-body text-body-sm text-light-on-surface focus:outline-none focus:border-brand-teal"
+                />
+                <button
+                  type="submit"
+                  disabled={isSheetsBusy || !sheetInput.trim()}
+                  className="px-4 py-2 rounded border border-brand-teal text-brand-teal hover:bg-brand-teal/10 font-label text-label-lg disabled:opacity-40 whitespace-nowrap"
+                >
+                  Hubungkan
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </section>
+
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md">
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-headline text-headline-md text-light-on-surface">Upload Tracking Report</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-headline text-headline-md text-light-on-surface">Import Data Produksi</h2>
             <span
               className={`font-label text-label-sm ${
-                adjustments.isDataStale ? 'text-status-warning' : 'text-status-safe'
+                uploadHistory.length === 0 && !adjustments.hasUploadedLiveTracking
+                  ? 'text-light-on-surface-variant'
+                  : adjustments.isDataStale
+                  ? 'text-status-warning'
+                  : 'text-status-safe'
               }`}
             >
-              {adjustments.isDataStale
+              {uploadHistory.length === 0 && !adjustments.hasUploadedLiveTracking
+                ? 'Belum ada data di-upload'
+                : adjustments.isDataStale
                 ? `Perlu update (${adjustments.trackingDaysOld} hari lalu)`
                 : `Terbaru (${adjustments.trackingDateLabel})`}
             </span>
           </div>
+
+          <div
+            role="group"
+            aria-label="Pilih metode sumber data"
+            className="inline-flex rounded border border-light-outline-variant p-0.5 bg-light-surface self-start"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMode('python-json');
+                clearSelection();
+              }}
+              className={`px-3 py-1.5 rounded-sm font-label text-label-sm transition-colors ${
+                sourceMode === 'python-json'
+                  ? 'bg-light-surface-container-low text-light-on-surface font-semibold'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
+              }`}
+            >
+              Python ETL (.json)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMode('excel-harian');
+                clearSelection();
+              }}
+              className={`px-3 py-1.5 rounded-sm font-label text-label-sm transition-colors ${
+                sourceMode === 'excel-harian'
+                  ? 'bg-light-surface-container-low text-light-on-surface font-semibold'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
+              }`}
+            >
+              Excel Harian (.xlsx / .csv)
+            </button>
+          </div>
+
+          {sourceMode === 'excel-harian' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'tracking', label: '1. Tracking Report' },
+                  { id: 'daily', label: '2. Daily Output' },
+                  { id: 'printer', label: '3. Printer & Material' },
+                ] as const
+              ).map((kind) => (
+                <button
+                  key={kind.id}
+                  type="button"
+                  onClick={() => {
+                    setExcelKind(kind.id);
+                    clearSelection();
+                  }}
+                  className={`px-3 py-2 rounded border text-left font-label text-label-sm transition-colors ${
+                    excelKind === kind.id
+                      ? 'border-brand-teal text-brand-teal bg-light-surface-container-low'
+                      : 'border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface'
+                  }`}
+                >
+                  {kind.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           <label className="border border-dashed border-light-outline-variant hover:border-brand-teal rounded-md p-6 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-colors">
             <span className="material-symbols-outlined text-[28px] text-brand-teal" aria-hidden="true">
               upload_file
             </span>
             <span className="font-label text-label-lg text-light-on-surface">
-              {selectedFileName || 'Pilih file Tracking Report (.xlsx atau .csv)'}
+              {selectedFileName ||
+                (sourceMode === 'python-json'
+                  ? 'Pilih file dashboard_bundle.json hasil Python ETL'
+                  : excelKind === 'tracking'
+                  ? 'Pilih file Label_Tracking_Report (.xlsx / .csv)'
+                  : excelKind === 'daily'
+                  ? 'Pilih file PGD_Daily_Label_Printing_Report (.xlsx)'
+                  : 'Pilih file Printer_Material_Spare_Part_Label_Report (.xlsx)')}
             </span>
             <span className="font-body text-body-sm text-light-on-surface-variant">
-              Kolom standar PPIC: PO, SO, Buyer, Grup Printer, Qty, PODD, Status CS
+              {sourceMode === 'python-json'
+                ? 'Berisi hasil gabung 3 file Excel, pengecekan CANCEL&RE-ROUTE, serta laporan validasi Python'
+                : excelKind === 'tracking'
+                ? 'Membaca sheet LPD ALL & mengecualikan SO di CANCEL&RE-ROUTE'
+                : excelKind === 'daily'
+                ? 'Membaca sheet Summary Output Status (Output, Target, Reason Loss, Reason-Hour)'
+                : 'Membaca sheet Printer Inhouse & Material Stock'}
             </span>
-            <input type="file" accept=".csv,.tsv,.xlsx,.xls" onChange={handleFileChange} className="sr-only" />
+            <input
+              type="file"
+              accept={sourceMode === 'python-json' ? '.json' : '.csv,.tsv,.xlsx,.xls'}
+              onChange={handleFileChange}
+              className="sr-only"
+            />
           </label>
+
+          {sourceMode === 'python-json' && (
+            <div className="bg-light-surface border border-light-outline-variant rounded p-3 text-xs flex flex-col gap-1">
+              <span className="font-label text-label-sm text-light-on-surface">
+                Perintah Python ETL (3 File Excel ke dashboard_bundle.json):
+              </span>
+              <code className="font-mono-num text-[11px] text-brand-teal break-all">
+                python etl/label_etl.py --tracking Label_Tracking_Report.xlsx --daily PGD_Daily_Label_Printing_Report.xlsx --printer Printer_Material_Spare_Part_Label_Report.xlsx --out out
+              </code>
+            </div>
+          )}
+
+          {isParsing && (
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Memproses file dan menjalankan validasi...
+            </p>
+          )}
+
+          {parseError && (
+            <p className="font-body text-body-sm text-status-critical border-l-2 border-status-critical pl-3">
+              {parseError}
+            </p>
+          )}
+
+          {parsedBundle && (
+            <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <span className="text-light-on-surface-variant block">Order Aktif</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {formatIndonesianNumber(parsedBundle.orders.length)}
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Hari Output</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {parsedBundle.dailyOutputs?.length ?? 0} hari
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Item Material</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {parsedBundle.materials?.length ?? 0} item
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Operator PIC</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {parsedBundle.pics?.length ?? 0} PIC
+                </strong>
+              </div>
+            </div>
+          )}
+
+          {parsedTracking && (
+            <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <span className="text-light-on-surface-variant block">Order Aktif</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {formatIndonesianNumber(parsedTracking.summary.totalRows)}
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Total Order Qty</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {formatIndonesianNumber(parsedTracking.summary.totalOrderQtyPrs)} prs
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Label Not Ready</span>
+                <strong className="font-label text-label-lg text-status-warning tabular-nums">
+                  {formatIndonesianNumber(parsedTracking.summary.notReadyComponentCount)} item
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Mendesak ({priorityBasisLabel})</span>
+                <strong className="font-label text-label-lg text-status-critical tabular-nums">
+                  {formatIndonesianNumber(
+                    priorityDateBasis === 'lpd'
+                      ? parsedTracking.orders.filter((o) => {
+                          const p = projectOrderForPriorityBasis(o, 'lpd');
+                          return p.status !== 'Selesai' && (p.urgency === 'lewat-podd' || p.urgency === 'kritis');
+                        }).length
+                      : parsedTracking.summary.urgentCount
+                  )}{' '}
+                  PO
+                </strong>
+              </div>
+            </div>
+          )}
+
+          {parsedDaily && (
+            <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-light-on-surface-variant block">Hari Output Terbaca</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {parsedDaily.dailyOutputs.length} hari (s/d {parsedDaily.latestDateLabel})
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Baris Sumber</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {formatIndonesianNumber(parsedDaily.rowCount)} baris
+                </strong>
+              </div>
+            </div>
+          )}
+
+          {parsedPrinter && (
+            <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-light-on-surface-variant block">Stok Material</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {parsedPrinter.materials.length} item
+                </strong>
+              </div>
+              <div>
+                <span className="text-light-on-surface-variant block">Master Printer / PIC</span>
+                <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
+                  {parsedPrinter.pics.length} mesin
+                </strong>
+              </div>
+            </div>
+          )}
+
+          {validationIssues.length > 0 && (
+            <div className="border-t border-light-outline-variant pt-3 flex flex-col gap-1.5">
+              <span className="font-label text-label-sm text-light-on-surface">
+                Catatan Validasi Data ({validationIssues.length})
+              </span>
+              <ul className="flex flex-col gap-1 text-xs">
+                {validationIssues.map((issue, i) => (
+                  <li
+                    key={`${issue.level}-${i}`}
+                    className={`border-l-2 pl-2.5 ${
+                      issue.level === 'error'
+                        ? 'border-status-critical text-status-critical'
+                        : issue.level === 'warning'
+                        ? 'border-status-warning text-status-warning'
+                        : 'border-light-outline-variant text-light-on-surface-variant'
+                    }`}
+                  >
+                    {issue.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-gutter-sm">
             <button
               type="button"
-              onClick={() =>
-                uploadTrackingReport(selectedFileName || 'Tracking_Report_07Des2026.xlsx', parsedRows)
-              }
-              className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 transition-opacity"
+              disabled={!hasReadyData || isParsing || isImporting}
+              onClick={handleConfirmImport}
+              className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity"
             >
-              {selectedFileName ? 'Upload & Sinkronkan' : 'Gunakan Update Hari Ini (07 Des)'}
+              {isImporting
+                ? 'Menyinkronkan data...'
+                : hasReadyData
+                ? 'Terapkan Data ke Dashboard'
+                : 'Pilih File Terlebih Dahulu'}
             </button>
           </div>
         </article>
@@ -607,16 +1224,24 @@ export function DataUpdateView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
-                {uploadHistory.map((item) => (
-                  <tr key={item.id}>
-                    <td className="py-2.5 pr-3 font-semibold text-light-on-surface">{item.filename}</td>
-                    <td className="py-2.5 px-3 text-light-on-surface-variant">{item.uploadedAt}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums">
-                      {formatIndonesianNumber(item.rowsProcessed)}
+                {uploadHistory.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-light-on-surface-variant">
+                      Belum ada file yang di-upload.
                     </td>
-                    <td className="py-2.5 pl-3 font-label text-label-sm text-status-safe">{item.status}</td>
                   </tr>
-                ))}
+                ) : (
+                  uploadHistory.map((item) => (
+                    <tr key={item.id}>
+                      <td className="py-2.5 pr-3 font-semibold text-light-on-surface">{item.filename}</td>
+                      <td className="py-2.5 px-3 text-light-on-surface-variant">{item.uploadedAt}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatIndonesianNumber(item.rowsProcessed)}
+                      </td>
+                      <td className="py-2.5 pl-3 font-label text-label-sm text-status-safe">{item.status}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { DAILY_CAPACITY_TARGET_PRS, useControlSystem } from '../../context/ControlSystemContext';
-import { formatIndonesianNumber, INITIAL_DAILY_OUTPUTS } from '../../data/initialData';
+import { formatIndonesianNumber } from '../../data/initialData';
 import { DailyOutputRecord, PrinterGroupId } from '../../types';
 
 const DAY_NAMES = ['Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min', 'Sen'];
@@ -254,39 +254,50 @@ function VerticalComparisonChart({
 }
 
 export function EvaluasiPerformaView() {
-  const { dailyOutputs, pics, printerGroups, updateDailyLossReason } = useControlSystem();
+  const { dailyOutputs, pics, printerGroups, updateDailyLossReason, setActiveSection } = useControlSystem();
 
   const [displayMode, setDisplayMode] = useState<'both' | 'chart' | 'table'>('both');
   const [sectionTab, setSectionTab] = useState<'semua' | 'printer' | 'pic'>('semua');
   const [heroDimension, setHeroDimension] = useState<'total' | 'printer' | 'pic'>('total');
   const [selectedPrinter, setSelectedPrinter] = useState<PrinterGroupId>('ADTP');
-  const [selectedPicId, setSelectedPicId] = useState<string>(pics[0]?.id ?? 'pic-1');
+  const [selectedPicId, setSelectedPicId] = useState<string>(pics[0]?.id ?? '');
   const [picGroupFilter, setPicGroupFilter] = useState<'Semua' | PrinterGroupId>('Semua');
-  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(5);
+  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(0);
 
   const [editingPicId, setEditingPicId] = useState<string | null>(null);
   const [reasonDraft, setReasonDraft] = useState<string>('');
 
-  const prevWeek = useMemo(() => dailyOutputs.slice(0, 7), [dailyOutputs]);
-  const currWeek = useMemo(() => dailyOutputs.slice(7, 14), [dailyOutputs]);
+  const currWeek = useMemo(() => dailyOutputs.slice(-7), [dailyOutputs]);
+  const prevWeek = useMemo(
+    () =>
+      dailyOutputs.length > 7
+        ? dailyOutputs.slice(Math.max(0, dailyOutputs.length - 14), dailyOutputs.length - 7)
+        : [],
+    [dailyOutputs]
+  );
 
-  const getPicValue = (rec: DailyOutputRecord, idxIn14: number, picId: string): number => {
-    const map = rec.byPic ?? INITIAL_DAILY_OUTPUTS[idxIn14]?.byPic ?? {};
+  const currRangeLabel =
+    currWeek.length > 0 ? `${currWeek[0].dateLabel}–${currWeek[currWeek.length - 1].dateLabel}` : '-';
+  const prevRangeLabel =
+    prevWeek.length > 0 ? `${prevWeek[0].dateLabel}–${prevWeek[prevWeek.length - 1].dateLabel}` : '-';
+
+  const getPicValue = (rec: DailyOutputRecord, picId: string): number => {
+    const map = rec.byPic ?? {};
     return map[picId] ?? 0;
   };
 
-  const getGroupLossReason = (rec: DailyOutputRecord, idxIn14: number, grpId: PrinterGroupId): string => {
-    const map = rec.lossReasonsByGroup ?? INITIAL_DAILY_OUTPUTS[idxIn14]?.lossReasonsByGroup ?? {};
+  const getGroupLossReason = (rec: DailyOutputRecord, grpId: PrinterGroupId): string => {
+    const map = rec.lossReasonsByGroup ?? {};
     return map[grpId] ?? '';
   };
 
-  const getPicLossReason = (rec: DailyOutputRecord, idxIn14: number, picId: string): string => {
-    const map = rec.lossReasonsByPic ?? INITIAL_DAILY_OUTPUTS[idxIn14]?.lossReasonsByPic ?? {};
+  const getPicLossReason = (rec: DailyOutputRecord, picId: string): string => {
+    const map = rec.lossReasonsByPic ?? {};
     return map[picId] ?? '';
   };
 
-  const summarizeDayReasons = (rec: DailyOutputRecord, idxIn14: number): string => {
-    const map = rec.lossReasonsByGroup ?? INITIAL_DAILY_OUTPUTS[idxIn14]?.lossReasonsByGroup ?? {};
+  const summarizeDayReasons = (rec: DailyOutputRecord): string => {
+    const map = rec.lossReasonsByGroup ?? {};
     const entries = Object.entries(map).filter(([, val]) => Boolean(val));
     if (entries.length === 0) return '';
     return entries.map(([grp, val]) => `${grp}: ${val}`).join(' · ');
@@ -328,16 +339,16 @@ export function EvaluasiPerformaView() {
       const prev = prevWeek[i];
       let currentVal = curr.outputPrs;
       let prevVal = prev?.outputPrs ?? 0;
-      let lossReason = summarizeDayReasons(curr, 7 + i);
+      let lossReason = summarizeDayReasons(curr);
 
       if (heroDimension === 'printer') {
         currentVal = curr.byGroup[selectedPrinter] ?? 0;
         prevVal = prev?.byGroup[selectedPrinter] ?? 0;
-        lossReason = getGroupLossReason(curr, 7 + i, selectedPrinter);
+        lossReason = getGroupLossReason(curr, selectedPrinter);
       } else if (heroDimension === 'pic') {
-        currentVal = getPicValue(curr, 7 + i, selectedPicId);
-        prevVal = prev ? getPicValue(prev, i, selectedPicId) : 0;
-        lossReason = getPicLossReason(curr, 7 + i, selectedPicId);
+        currentVal = getPicValue(curr, selectedPicId);
+        prevVal = prev ? getPicValue(prev, selectedPicId) : 0;
+        lossReason = getPicLossReason(curr, selectedPicId);
       }
 
       return {
@@ -361,7 +372,7 @@ export function EvaluasiPerformaView() {
     });
   }, [currWeek, prevWeek, heroDimension, selectedPrinter, selectedPicId, heroTarget]);
 
-  const activeDayDetail = heroPoints[selectedDayIdx] ?? heroPoints[0];
+  const activeDayDetail = heroPoints[selectedDayIdx] ?? heroPoints[heroPoints.length - 1];
 
   const heroBarColorClass = useMemo(() => {
     if (heroDimension === 'printer') {
@@ -388,11 +399,37 @@ export function EvaluasiPerformaView() {
 
   const handleSavePicReason = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPicId) return;
+    if (!editingPicId || !activeDayDetail) return;
     updateDailyLossReason(activeDayDetail.isoDate, 'pic', editingPicId, reasonDraft);
     setEditingPicId(null);
     setReasonDraft('');
   };
+
+  if (dailyOutputs.length === 0 || !activeDayDetail) {
+    return (
+      <div className="flex flex-col gap-5">
+        <header className="border-b border-light-outline-variant pb-3.5">
+          <h1 className="font-headline text-headline-lg text-light-on-surface">Evaluasi Performa</h1>
+          <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+            Perbandingan output harian serta catatan loss per grup printer dan PIC
+          </p>
+        </header>
+        <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center flex flex-col items-center gap-3">
+          <h2 className="font-headline text-headline-md text-light-on-surface">Belum ada data output harian</h2>
+          <p className="font-body text-body-sm text-light-on-surface-variant max-w-md">
+            Upload laporan Daily Output atau file JSON hasil Python ETL di menu Update Data untuk melihat evaluasi performa per grup printer dan PIC.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveSection('data-update')}
+            className="mt-1 px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90"
+          >
+            Buka Menu Update Data
+          </button>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -401,7 +438,7 @@ export function EvaluasiPerformaView() {
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Evaluasi Performa</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-            Perbandingan output harian (01–07 Des vs 24–30 Nov) serta catatan loss per grup printer dan PIC
+            Perbandingan output harian ({currRangeLabel}{prevWeek.length > 0 ? ` vs ${prevRangeLabel}` : ''}) serta catatan loss per grup printer dan PIC
           </p>
         </div>
 
@@ -601,11 +638,11 @@ export function EvaluasiPerformaView() {
               <div className="flex flex-wrap items-center gap-3.5">
                 <span className="inline-flex items-center gap-1.5 text-light-on-surface-variant">
                   <span className={`w-2.5 h-2.5 rounded-xs ${heroBarColorClass}`} aria-hidden="true" />
-                  Minggu Ini (01–07 Des)
+                  Periode Terbaru ({currRangeLabel})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-light-on-surface-variant">
                   <span className="w-2.5 h-2.5 rounded-xs bg-light-outline/60" aria-hidden="true" />
-                  Minggu Lalu (24–30 Nov)
+                  Periode Sebelumnya ({prevRangeLabel})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-light-on-surface-variant">
                   <span className="w-3 border-t border-dashed border-light-on-surface-variant" aria-hidden="true" />
@@ -735,7 +772,7 @@ export function EvaluasiPerformaView() {
                   const currG = activeDayDetail.currentRecord.byGroup[g.id] ?? 0;
                   const prevG = activeDayDetail.prevRecord?.byGroup[g.id] ?? 0;
                   const dPct = calcDeltaPct(currG, prevG);
-                  const grpReason = getGroupLossReason(activeDayDetail.currentRecord, 7 + activeDayDetail.dayIndex, g.id);
+                  const grpReason = getGroupLossReason(activeDayDetail.currentRecord, g.id);
                   return (
                     <div key={g.id} className="border-b border-light-outline-variant/50 pb-1 last:border-b-0">
                       <div className="flex items-center justify-between">
@@ -767,16 +804,12 @@ export function EvaluasiPerformaView() {
               </p>
               <div className="flex flex-col gap-1.5 font-mono-num text-[10.5px] tabular-nums">
                 {pics.map((pic) => {
-                  const currP = getPicValue(activeDayDetail.currentRecord, 7 + activeDayDetail.dayIndex, pic.id);
+                  const currP = getPicValue(activeDayDetail.currentRecord, pic.id);
                   const prevP = activeDayDetail.prevRecord
-                    ? getPicValue(activeDayDetail.prevRecord, activeDayDetail.dayIndex, pic.id)
+                    ? getPicValue(activeDayDetail.prevRecord, pic.id)
                     : 0;
                   const dPct = calcDeltaPct(currP, prevP);
-                  const picReason = getPicLossReason(
-                    activeDayDetail.currentRecord,
-                    7 + activeDayDetail.dayIndex,
-                    pic.id
-                  );
+                  const picReason = getPicLossReason(activeDayDetail.currentRecord, pic.id);
                   const isEditing = editingPicId === pic.id;
 
                   return (
@@ -877,7 +910,7 @@ export function EvaluasiPerformaView() {
 
                 const grpPoints: PairedDayPoint[] = currWeek.map((curr, idx) => {
                   const prev = prevWeek[idx];
-                  const reason = getGroupLossReason(curr, 7 + idx, grp.id);
+                  const reason = getGroupLossReason(curr, grp.id);
                   return {
                     dayIndex: idx,
                     dayName: DAY_NAMES[idx],
@@ -1019,8 +1052,8 @@ export function EvaluasiPerformaView() {
                           </tr>
                           <tr className="bg-light-surface-container-low/30">
                             <td className="py-1.5 px-2 text-status-warning whitespace-nowrap font-body">Loss / Kendala</td>
-                            {currWeek.map((curr, idx) => {
-                              const reason = getGroupLossReason(curr, 7 + idx, grp.id);
+                            {currWeek.map((curr) => {
+                              const reason = getGroupLossReason(curr, grp.id);
                               return (
                                 <td key={curr.isoDate} className="py-1.5 px-2 text-right font-body text-[11px] max-w-[140px]">
                                   {reason ? (
@@ -1081,21 +1114,21 @@ export function EvaluasiPerformaView() {
               {filteredPics.map((pic) => {
                 const grpMeta = printerGroups.find((g) => g.id === pic.primaryGroup);
                 const barCls = grpMeta?.colorClass ?? 'bg-brand-teal';
-                const currSum = currWeek.reduce((acc, d, i) => acc + getPicValue(d, 7 + i, pic.id), 0);
-                const prevSum = prevWeek.reduce((acc, d, i) => acc + getPicValue(d, i, pic.id), 0);
+                const currSum = currWeek.reduce((acc, d) => acc + getPicValue(d, pic.id), 0);
+                const prevSum = prevWeek.reduce((acc, d) => acc + getPicValue(d, pic.id), 0);
                 const delta = calcDeltaPct(currSum, prevSum);
 
                 const picPoints: PairedDayPoint[] = currWeek.map((curr, idx) => {
                   const prev = prevWeek[idx];
-                  const reason = getPicLossReason(curr, 7 + idx, pic.id);
+                  const reason = getPicLossReason(curr, pic.id);
                   return {
                     dayIndex: idx,
-                    dayName: DAY_NAMES[idx],
+                    dayName: DAY_NAMES[idx] ?? `H${idx + 1}`,
                     currentDate: curr.dateLabel,
                     prevDate: prev?.dateLabel ?? '-',
                     isoDate: curr.isoDate,
-                    currentVal: getPicValue(curr, 7 + idx, pic.id),
-                    prevVal: prev ? getPicValue(prev, idx, pic.id) : 0,
+                    currentVal: getPicValue(curr, pic.id),
+                    prevVal: prev ? getPicValue(prev, pic.id) : 0,
                     targetVal: pic.dailyTargetPrs,
                     isPartial: curr.isPartial,
                     lossReason: reason || undefined,
@@ -1202,8 +1235,8 @@ export function EvaluasiPerformaView() {
                   </thead>
                   <tbody className="divide-y divide-light-outline-variant/60 tabular-nums">
                     {filteredPics.map((pic) => {
-                      const currSum = currWeek.reduce((acc, d, i) => acc + getPicValue(d, 7 + i, pic.id), 0);
-                      const prevSum = prevWeek.reduce((acc, d, i) => acc + getPicValue(d, i, pic.id), 0);
+                      const currSum = currWeek.reduce((acc, d) => acc + getPicValue(d, pic.id), 0);
+                      const prevSum = prevWeek.reduce((acc, d) => acc + getPicValue(d, pic.id), 0);
                       const dPct = calcDeltaPct(currSum, prevSum);
 
                       return (
@@ -1221,8 +1254,8 @@ export function EvaluasiPerformaView() {
                               Produksi (prs)
                             </td>
                             {currWeek.map((curr, idx) => {
-                              const cVal = getPicValue(curr, 7 + idx, pic.id);
-                              const pVal = prevWeek[idx] ? getPicValue(prevWeek[idx], idx, pic.id) : 0;
+                              const cVal = getPicValue(curr, pic.id);
+                              const pVal = prevWeek[idx] ? getPicValue(prevWeek[idx], pic.id) : 0;
                               const dayDelta = calcDeltaPct(cVal, pVal);
                               return (
                                 <td key={curr.isoDate} className="py-2 px-2 text-right whitespace-nowrap">
@@ -1266,8 +1299,8 @@ export function EvaluasiPerformaView() {
                           </tr>
                           <tr className="bg-light-surface-container-low/30">
                             <td className="py-1.5 px-2 text-status-warning whitespace-nowrap font-body">Loss / Kendala</td>
-                            {currWeek.map((curr, idx) => {
-                              const reason = getPicLossReason(curr, 7 + idx, pic.id);
+                            {currWeek.map((curr) => {
+                              const reason = getPicLossReason(curr, pic.id);
                               return (
                                 <td key={curr.isoDate} className="py-1.5 px-2 text-right font-body text-[11px] max-w-[140px]">
                                   {reason ? (
@@ -1293,8 +1326,8 @@ export function EvaluasiPerformaView() {
       )}
 
       <footer className="border-t border-light-outline-variant pt-2.5 flex flex-wrap justify-between gap-2 font-mono-num text-[10.5px] text-light-on-surface-variant/75">
-        <span>* Output 07 Des masih berjalan (Shift 1 &amp; 2) · Satuan: prs (pairs)</span>
-        <span>Perbandingan: 01–07 Des vs 24–30 Nov</span>
+        <span>Satuan: prs (pairs)</span>
+        <span>Perbandingan: {currRangeLabel}{prevWeek.length > 0 ? ` vs ${prevRangeLabel}` : ''}</span>
       </footer>
     </div>
   );
