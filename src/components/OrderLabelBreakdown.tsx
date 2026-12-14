@@ -84,11 +84,11 @@ interface OrderLabelBreakdownPanelProps {
 
 function renderStatusText(item: LabelBreakdownItem) {
   const rawLabelMap: Record<string, string> = {
-    not_ordered: 'Belum Order',
-    wait_cs_data: 'Tunggu Data CS',
-    check_mm: 'Cek MM',
-    mixed: 'Sebagian Print',
-    unknown: 'Perlu Cek',
+    not_ordered: 'Belum Dipesan',
+    wait_cs_data: 'Menunggu Data CS',
+    check_mm: 'Periksa MM',
+    mixed: 'Dicetak Sebagian',
+    unknown: 'Perlu Pemeriksaan',
   };
   switch (item.status) {
     case 'Not ready': {
@@ -210,9 +210,9 @@ export function OrderLabelBreakdownPanel({
               <th className="py-1.5 pr-3">Kategori</th>
               <th className="py-1.5 px-3">Item Code</th>
               <th className="py-1.5 px-3">Grup Printer</th>
-              <th className="py-1.5 px-3">PIC Seharusnya</th>
+              <th className="py-1.5 px-3">PIC Penanggung Jawab</th>
               <th className="py-1.5 px-3 text-right">Qty (pcs)</th>
-              <th className="py-1.5 px-3">Status &amp; Tgl Cetak</th>
+              <th className="py-1.5 px-3">Status &amp; Tanggal Cetak</th>
               <th className="py-1.5 pl-3 text-right">Aksi</th>
             </tr>
           </thead>

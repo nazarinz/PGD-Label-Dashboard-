@@ -33,6 +33,7 @@ import {
 import {
   DailyOutputRecord,
   DashboardBaselineAdjustments,
+  HolidayEntry,
   LabelCategoryKey,
   MaterialStock,
   NavSectionId,
@@ -50,6 +51,13 @@ import {
   ParsedTrackingResult,
   projectOrderForPriorityBasis,
 } from '../utils/trackingParser';
+import {
+  DEFAULT_INDONESIAN_HOLIDAYS,
+  describeCalendarDay,
+  getLocalTodayIso,
+  isValidIsoDate,
+  WORKING_DAYS_PER_WEEK,
+} from '../utils/workCalendar';
 
 const STORAGE_KEY = 'label_print_control_state_v2';
 const ORDERS_STORAGE_KEY = 'label_print_control_orders_v2';
@@ -64,6 +72,7 @@ interface PersistedState {
   uploadHistory: UploadHistoryItem[];
   adjustments: DashboardBaselineAdjustments;
   priorityDateBasis: PriorityDateBasis;
+  holidays: HolidayEntry[];
 }
 
 interface ToastMessage {
@@ -103,9 +112,16 @@ interface ControlSystemContextValue extends PersistedState {
   requestLoadFromSpreadsheet: () => Promise<void>;
   confirmPendingSheetAction: () => Promise<void>;
   cancelPendingSheetAction: () => void;
-  // Derived executive metrics
+  // Derived executive metrics & work calendar (5-day workweek + tanggal merah)
   priorityBasisLabel: 'PODD' | 'LPD';
   setPriorityDateBasis: (basis: PriorityDateBasis) => void;
+  workingDaysPerWeek: number;
+  todayIso: string;
+  todayCalendarStatus: ReturnType<typeof describeCalendarDay>;
+  holidayIsoSet: Set<string>;
+  addHoliday: (isoDate: string, label: string) => void;
+  removeHoliday: (isoDate: string) => void;
+  resetHolidaysToNational: () => void;
   effectiveOnTimePct: number;
   urgentItemCount: number;
   urgentTotalPrs: number;
@@ -214,6 +230,10 @@ function loadInitialState(): PersistedState {
           parsed.priorityDateBasis === 'lpd' || parsed.adjustments?.priorityDateBasis === 'lpd'
             ? 'lpd'
             : 'podd',
+        holidays:
+          Array.isArray(parsed.holidays) && parsed.holidays.length > 0
+            ? parsed.holidays
+            : DEFAULT_INDONESIAN_HOLIDAYS,
       };
     }
   } catch {
@@ -228,6 +248,7 @@ function loadInitialState(): PersistedState {
     uploadHistory: INITIAL_UPLOAD_HISTORY,
     adjustments: INITIAL_ADJUSTMENTS,
     priorityDateBasis: 'podd',
+    holidays: DEFAULT_INDONESIAN_HOLIDAYS,
   };
 }
 
@@ -313,10 +334,65 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
   const dismissToast = () => setToast(null);
 
-  const effectiveOrders = useMemo(
-    () => state.orders.map((o) => projectOrderForPriorityBasis(o, state.priorityDateBasis)),
-    [state.orders, state.priorityDateBasis]
+  const todayIso = getLocalTodayIso();
+
+  const holidayIsoSet = useMemo(
+    () => new Set(state.holidays.map((h) => h.isoDate)),
+    [state.holidays]
   );
+
+  const todayCalendarStatus = useMemo(
+    () => describeCalendarDay(todayIso, state.holidays),
+    [todayIso, state.holidays]
+  );
+
+  const effectiveOrders = useMemo(
+    () =>
+      state.orders.map((o) =>
+        projectOrderForPriorityBasis(o, state.priorityDateBasis, {
+          workdayMode: true,
+          holidayIsoSet,
+          referenceIso: todayIso,
+        })
+      ),
+    [state.orders, state.priorityDateBasis, holidayIsoSet, todayIso]
+  );
+
+  const addHoliday = (isoDate: string, label: string) => {
+    const cleanDate = isoDate.trim();
+    const cleanLabel = label.trim() || 'Hari Libur / Cuti Bersama';
+    if (!isValidIsoDate(cleanDate)) {
+      showToast('Format tanggal merah tidak valid. Gunakan format tanggal yang benar.', 'warning');
+      return;
+    }
+    setState((prev) => {
+      const filtered = prev.holidays.filter((h) => h.isoDate !== cleanDate);
+      const nextHolidays = [...filtered, { isoDate: cleanDate, label: cleanLabel, isCustom: true }].sort(
+        (a, b) => a.isoDate.localeCompare(b.isoDate)
+      );
+      return { ...prev, holidays: nextHolidays };
+    });
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    showToast(`Tanggal merah ${cleanDate} (${cleanLabel}) ditambahkan.`, 'success');
+  };
+
+  const removeHoliday = (isoDate: string) => {
+    setState((prev) => ({
+      ...prev,
+      holidays: prev.holidays.filter((h) => h.isoDate !== isoDate),
+    }));
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    showToast(`Tanggal merah ${isoDate} dihapus dari daftar hari libur.`, 'info');
+  };
+
+  const resetHolidaysToNational = () => {
+    setState((prev) => ({
+      ...prev,
+      holidays: DEFAULT_INDONESIAN_HOLIDAYS,
+    }));
+    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    showToast('Daftar tanggal merah dipulihkan ke Kalender Hari Libur Nasional Indonesia.', 'info');
+  };
 
   const setPriorityDateBasis = (basis: PriorityDateBasis) => {
     if (state.priorityDateBasis === basis) return;
@@ -331,8 +407,8 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     if (sheetConfig) setHasUnsyncedSheetChanges(true);
     showToast(
       basis === 'lpd'
-        ? 'Patokan tanggal diubah ke LPD (fallback ke PODD jika LPD kosong).'
-        : 'Patokan tanggal diubah ke PODD (PO Delivery Date).',
+        ? 'Acuan tanggal diubah ke LPD (beralih ke PODD apabila LPD kosong).'
+        : 'Acuan tanggal diubah ke PODD (PO Delivery Date).',
       'info'
     );
   };
@@ -356,6 +432,8 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
         uploadHistory: remote.uploadHistory ?? prev.uploadHistory,
         adjustments: nextAdjustments,
         priorityDateBasis: nextBasis,
+        holidays:
+          remote.holidays && remote.holidays.length > 0 ? remote.holidays : prev.holidays,
       };
     });
     setHasUnsyncedSheetChanges(false);
@@ -567,6 +645,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
             uploadHistory: current.uploadHistory,
             adjustments: current.adjustments,
             priorityDateBasis: current.priorityDateBasis,
+            holidays: current.holidays,
           },
           token
         );
@@ -593,6 +672,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
             uploadHistory: current.uploadHistory,
             adjustments: current.adjustments,
             priorityDateBasis: current.priorityDateBasis,
+            holidays: current.holidays,
           },
           token
         );
@@ -626,7 +706,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     } catch (err) {
       if (err instanceof SheetsApiError && (err.status === 401 || err.status === 403)) {
         setHasSheetsAccessToken(false);
-        showToast('Sesi izin Google Sheets kedaluwarsa. Klik Masuk Google lalu coba lagi.', 'warning');
+        showToast('Sesi izin Google Sheets telah kedaluwarsa. Silakan masuk kembali dengan Google dan ulangi tindakan.', 'warning');
       } else {
         showToast(err instanceof Error ? err.message : 'Operasi Google Sheets gagal.', 'warning');
       }
@@ -1275,7 +1355,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       setHasUnsyncedSheetChanges(true);
       setPendingSheetConfirmation({
         kind: 'save-sheet',
-        reason: `File ${filename} berhasil dimuat ke dashboard. Simpan perubahan ini ke Google Sheets sekarang?`,
+        reason: `File ${filename} berhasil dimuat ke dashboard. Apakah Anda ingin menyimpan perubahan ini ke Google Sheets sekarang?`,
       });
     }
 
@@ -1299,8 +1379,22 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     };
 
     const latestDay = parsed.dailyOutputs[parsed.dailyOutputs.length - 1];
+    const basePics = (() => {
+      if (!parsed.detectedPics || parsed.detectedPics.length === 0) return state.pics;
+      const byId = new Map<string, PicOperator>(state.pics.map((p) => [p.id, p]));
+      const byName = new Map<string, PicOperator>(state.pics.map((p) => [p.name.toLowerCase(), p]));
+      const merged = [...state.pics];
+      for (const dp of parsed.detectedPics) {
+        const match = byId.get(dp.id) ?? byName.get(dp.name.toLowerCase());
+        if (!match) {
+          merged.push(dp);
+        }
+      }
+      return merged;
+    })();
+
     const nextPics = latestDay?.byPic
-      ? state.pics.map((p) => {
+      ? basePics.map((p) => {
           const outVal = latestDay.byPic?.[p.id];
           return typeof outVal === 'number'
             ? {
@@ -1310,7 +1404,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
               }
             : p;
         })
-      : state.pics;
+      : basePics;
 
     const nextAdjustments: DashboardBaselineAdjustments = {
       ...state.adjustments,
@@ -1332,7 +1426,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       setHasUnsyncedSheetChanges(true);
       setPendingSheetConfirmation({
         kind: 'save-sheet',
-        reason: `Daily Output (${filename}) berhasil dimuat. Simpan pembaruan ke Google Sheets sekarang?`,
+        reason: `Daily Output (${filename}) berhasil dimuat. Apakah Anda ingin menyimpan pembaruan ke Google Sheets sekarang?`,
       });
     }
 
@@ -1398,7 +1492,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       setHasUnsyncedSheetChanges(true);
       setPendingSheetConfirmation({
         kind: 'save-sheet',
-        reason: `Stok Material & Master Printer (${filename}) berhasil dimuat. Simpan ke Google Sheets sekarang?`,
+        reason: `Stok Material & Master Printer (${filename}) berhasil dimuat. Apakah Anda ingin menyimpan ke Google Sheets sekarang?`,
       });
     }
 
@@ -1450,7 +1544,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       setHasUnsyncedSheetChanges(true);
       setPendingSheetConfirmation({
         kind: 'save-sheet',
-        reason: `Bundle Python ETL (${filename}) berhasil dimuat. Simpan semua tab data ke Google Sheets sekarang?`,
+        reason: `Bundle Python ETL (${filename}) berhasil dimuat. Apakah Anda ingin menyimpan seluruh tab data ke Google Sheets sekarang?`,
       });
     }
 
@@ -1485,7 +1579,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       adjustments: nextAdjustments,
     }));
     if (sheetConfig) setHasUnsyncedSheetChanges(true);
-    showToast(`Tracking Report (${filename}) berhasil di-update.`, 'success');
+    showToast(`Tracking Report (${filename}) berhasil diperbarui.`, 'success');
   };
 
   const resetAllData = () => {
@@ -1498,13 +1592,14 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       uploadHistory: INITIAL_UPLOAD_HISTORY,
       adjustments: INITIAL_ADJUSTMENTS,
       priorityDateBasis: 'podd',
+      holidays: DEFAULT_INDONESIAN_HOLIDAYS,
     };
     setState(fresh);
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(ORDERS_STORAGE_KEY);
     LEGACY_STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
     if (sheetConfig) setHasUnsyncedSheetChanges(true);
-    showToast('Semua data lokal dibersihkan. Silakan upload file baru atau muat dari Google Sheets.', 'info');
+    showToast('Seluruh data lokal telah dibersihkan. Silakan unggah file baru atau muat data dari Google Sheets.', 'info');
   };
 
   const value: ControlSystemContextValue = {
@@ -1512,6 +1607,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     orders: effectiveOrders,
     priorityBasisLabel: state.priorityDateBasis === 'lpd' ? 'LPD' : 'PODD',
     setPriorityDateBasis,
+    workingDaysPerWeek: WORKING_DAYS_PER_WEEK,
+    todayIso,
+    todayCalendarStatus,
+    holidayIsoSet,
+    addHoliday,
+    removeHoliday,
+    resetHolidaysToNational,
     effectiveOnTimePct: liveMetrics.effectiveOnTimePct,
     activeSection,
     setActiveSection,

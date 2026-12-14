@@ -11,13 +11,13 @@ interface PriorityBasisToggleProps {
 export function PriorityBasisToggle({
   compact = false,
   fullWidth = false,
-  label = 'Patokan:',
+  label = 'Acuan:',
 }: PriorityBasisToggleProps) {
   const { priorityDateBasis, setPriorityDateBasis } = useControlSystem();
 
   const options: Array<{ id: PriorityDateBasis; label: string; title: string }> = [
-    { id: 'podd', label: 'PODD', title: 'Gunakan PO Delivery Date sebagai patokan prioritas' },
-    { id: 'lpd', label: 'LPD', title: 'Gunakan LPD (fallback ke PODD jika kosong) sebagai patokan prioritas' },
+    { id: 'podd', label: 'PODD', title: 'Gunakan PO Delivery Date (PODD) sebagai acuan prioritas' },
+    { id: 'lpd', label: 'LPD', title: 'Gunakan LPD (beralih ke PODD apabila LPD kosong) sebagai acuan prioritas' },
   ];
 
   return (
@@ -29,7 +29,7 @@ export function PriorityBasisToggle({
       )}
       <div
         role="group"
-        aria-label="Patokan tanggal prioritas PODD atau LPD"
+        aria-label="Acuan tanggal prioritas PODD atau LPD"
         className={`inline-flex rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low shrink-0 ${
           fullWidth ? 'flex-1 grid grid-cols-2' : ''
         }`}

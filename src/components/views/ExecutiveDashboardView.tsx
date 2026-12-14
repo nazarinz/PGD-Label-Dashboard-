@@ -12,6 +12,7 @@ import {
 } from '../../data/initialData';
 import { LabelCategoryKey } from '../../types';
 import { PriorityBasisToggle } from '../PriorityBasisToggle';
+import { estimateClearanceCalendarDate } from '../../utils/workCalendar';
 
 export function ExecutiveDashboardView() {
   const {
@@ -35,6 +36,10 @@ export function ExecutiveDashboardView() {
     materials,
     uploadHistory,
     setLabelCategoryFilter,
+    todayIso,
+    todayCalendarStatus,
+    holidayIsoSet,
+    workingDaysPerWeek,
   } = useControlSystem();
 
   const hasAnyData =
@@ -58,6 +63,12 @@ export function ExecutiveDashboardView() {
 
   const fullDays = dailyOutputs.filter((d) => !d.isPartial);
   const daysMetTarget = fullDays.filter((d) => d.outputPrs >= d.targetPrs).length;
+
+  const maxClearanceEstimate = estimateClearanceCalendarDate(
+    todayIso,
+    maxClearanceGroup.queueDays,
+    holidayIsoSet
+  );
 
   // Aggregate unprinted label components ("Not ready") across active POs
   const activeOrders = orders.filter((o) => o.status !== 'Selesai');
@@ -149,6 +160,11 @@ export function ExecutiveDashboardView() {
           <span aria-hidden="true">·</span>
           <span>
             Hari ini: <strong className="text-light-on-surface">{TODAY_LABEL}</strong>
+            {!todayCalendarStatus.isWorkday && (
+              <span className="ml-1.5 text-status-warning font-medium">
+                ({todayCalendarStatus.reason})
+              </span>
+            )}
           </span>
           <span aria-hidden="true">·</span>
           {!hasAnyData ? (
@@ -157,7 +173,7 @@ export function ExecutiveDashboardView() {
               onClick={() => setActiveSection('data-update')}
               className="text-brand-teal hover:underline font-medium whitespace-nowrap"
             >
-              Belum ada data · Upload sekarang
+              Belum ada data · Unggah sekarang
             </button>
           ) : adjustments.isDataStale ? (
             <button
@@ -165,7 +181,7 @@ export function ExecutiveDashboardView() {
               onClick={() => setActiveSection('data-update')}
               className="text-status-warning hover:underline font-medium whitespace-nowrap"
             >
-              Tracking {adjustments.trackingDateLabel} (Perlu update)
+              Tracking {adjustments.trackingDateLabel} (Perlu pembaruan)
             </button>
           ) : (
             <span className="text-status-safe font-medium whitespace-nowrap">
@@ -182,10 +198,10 @@ export function ExecutiveDashboardView() {
         >
           <div className="flex flex-col gap-1">
             <h2 className="font-headline text-headline-md text-light-on-surface">
-              Belum ada data yang di-upload
+              Belum ada data yang diunggah
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Upload file <strong>dashboard_bundle.json</strong> hasil Python ETL atau upload langsung laporan Excel di menu Update Data untuk menampilkan status belum print, kapasitas mesin, dan stok material.
+              Unggah file <strong>dashboard_bundle.json</strong> hasil Python ETL atau unggah laporan Excel secara langsung pada menu Update Data untuk menampilkan status belum cetak, kapasitas mesin, dan stok material.
             </p>
           </div>
           <button
@@ -193,7 +209,7 @@ export function ExecutiveDashboardView() {
             onClick={() => setActiveSection('data-update')}
             className="inline-flex items-center justify-center px-4 py-2 rounded bg-brand-teal text-on-brand-teal hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap font-label text-label-lg"
           >
-            Upload Data Produksi
+            Unggah Data Produksi
           </button>
         </section>
       )}
@@ -201,19 +217,19 @@ export function ExecutiveDashboardView() {
       {/* Data Freshness Warning Banner (> 3 hari) */}
       {hasAnyData && adjustments.isDataStale && (
         <section
-          aria-label="Peringatan update data tracking"
+          aria-label="Peringatan pembaruan data tracking"
           className="border-b border-status-warning/50 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
         >
           <p className="font-body text-body-sm text-on-status-warning-container">
-            <strong>Data belum di-update ({adjustments.trackingDaysOld} hari lalu):</strong> Tracking Report terakhir{' '}
-            {adjustments.trackingDateLabel}. Upload file terbaru agar data belum print dan estimasi {priorityBasisLabel} akurat.
+            <strong>Data belum diperbarui ({adjustments.trackingDaysOld} hari yang lalu):</strong> Tracking Report terakhir{' '}
+            {adjustments.trackingDateLabel}. Unggah file terbaru agar data belum print dan estimasi {priorityBasisLabel} tetap akurat.
           </p>
           <button
             type="button"
             onClick={() => setActiveSection('data-update')}
             className="inline-flex items-center justify-center px-4 py-1.5 rounded bg-status-warning text-on-status-warning hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap font-label text-label-sm"
           >
-            Upload Tracking
+            Unggah Tracking
           </button>
         </section>
       )}
@@ -233,7 +249,7 @@ export function ExecutiveDashboardView() {
               {formatIndonesianNumber(urgentTotalPrs)} prs
             </p>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              {urgentItemCount} item lewat {priorityBasisLabel} atau mendekati deadline
+              {urgentItemCount} item melewati {priorityBasisLabel} atau mendekati tenggat waktu
             </p>
           </div>
           <span className="font-label text-label-lg text-brand-teal group-hover:underline">
@@ -279,7 +295,7 @@ export function ExecutiveDashboardView() {
             </p>
           </div>
           <span className="font-label text-label-lg text-brand-teal group-hover:underline">
-            Cek Stok Material
+            Periksa Stok Material
           </span>
         </button>
       </section>
@@ -296,7 +312,7 @@ export function ExecutiveDashboardView() {
             {hasAnyData ? `${effectiveOnTimePct}%` : '—'}
           </p>
           <p className="font-mono-num text-[11px] text-light-on-surface-variant">
-            {hasAnyData ? `Order dengan jadwal ${priorityBasisLabel} aman` : 'Menunggu upload Tracking Report'}
+            {hasAnyData ? `Order dengan jadwal ${priorityBasisLabel} aman` : 'Menunggu unggahan Tracking Report'}
           </p>
         </article>
 
@@ -339,6 +355,7 @@ export function ExecutiveDashboardView() {
           </p>
           <p className="font-mono-num text-[11px] text-light-on-surface-variant">
             Terlama: {maxClearanceGroup.name}
+            {maxClearanceGroup.queueDays > 0 ? ` · Est. ${maxClearanceEstimate.finishLabel}` : ''}
           </p>
         </article>
       </section>
@@ -391,7 +408,7 @@ export function ExecutiveDashboardView() {
             <div className="relative flex flex-col gap-3">
               {sortedGroups.length === 0 ? (
                 <p className="py-8 text-center font-body text-body-sm text-light-on-surface-variant">
-                  Belum ada data antrean printer. Upload Tracking Report atau Python ETL JSON terlebih dahulu.
+                  Belum ada data antrean printer. Silakan unggah Tracking Report atau file JSON Python ETL terlebih dahulu.
                 </p>
               ) : (
                 sortedGroups.map((group) => {
@@ -460,8 +477,8 @@ export function ExecutiveDashboardView() {
             <p className="font-body text-body-sm text-light-on-surface-variant">
               {sortedGroups.length > 0 ? (
                 <>
-                  <strong className="text-light-on-surface">Catatan:</strong> Sisa belum print {maxClearanceGroup.name} butuh {maxClearanceGroup.queueDays} hari kerja
-                  meski tanpa order baru — pertimbangkan overtime atau pengalihan beban.
+                  <strong className="text-light-on-surface">Catatan:</strong> Sisa belum print {maxClearanceGroup.name} memerlukan {maxClearanceGroup.queueDays} hari kerja
+                  {maxClearanceGroup.queueDays > 0 ? ` (selesai est. ${maxClearanceEstimate.finishLabel})` : ''} pada pola {workingDaysPerWeek} hari kerja/minggu (dikecualikan akhir pekan &amp; tanggal merah) — pertimbangkan lembur atau pengalihan beban kerja.
                 </>
               ) : (
                 'Belum ada beban cetak yang tercatat.'
@@ -488,7 +505,7 @@ export function ExecutiveDashboardView() {
             {dailyOutputs.length === 0 ? (
               <div className="h-44 flex items-center justify-center border-b border-light-outline-variant">
                 <p className="font-body text-body-sm text-light-on-surface-variant text-center">
-                  Belum ada data output harian. Upload laporan Daily Output di menu Update Data.
+                  Belum ada data output harian. Silakan unggah laporan Daily Output pada menu Update Data.
                 </p>
               </div>
             ) : (
@@ -567,11 +584,11 @@ export function ExecutiveDashboardView() {
             <p className="font-body text-body-sm text-light-on-surface-variant">
               {fullDays.length > 0 ? (
                 <>
-                  <strong className="text-light-on-surface">Catatan:</strong> {daysMetTarget} dari {fullDays.length} hari penuh mencapai target; penurunan
-                  output umumnya terjadi saat ganti roll material.
+                  <strong className="text-light-on-surface">Catatan:</strong> {daysMetTarget} dari {fullDays.length} hari kerja penuh mencapai target; penurunan
+                  output umumnya terjadi saat penggantian roll material.
                 </>
               ) : (
-                'Menunggu upload data output harian.'
+                'Menunggu unggahan data output harian.'
               )}
             </p>
           </footer>
@@ -668,7 +685,7 @@ export function ExecutiveDashboardView() {
                     </strong>
                   </>
                 ) : (
-                  <span>Semua sudah print</span>
+                  <span>Seluruh item telah dicetak</span>
                 )}
               </div>
             </button>

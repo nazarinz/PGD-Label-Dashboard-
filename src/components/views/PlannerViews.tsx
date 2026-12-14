@@ -5,6 +5,8 @@ import { PrinterGroupId } from '../../types';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { OrderLabelBreakdownPanel, OrderLabelInlineSummary } from '../OrderLabelBreakdown';
 import { PriorityBasisToggle } from '../PriorityBasisToggle';
+import { WorkCalendarPanel } from '../WorkCalendarPanel';
+import { estimateClearanceCalendarDate } from '../../utils/workCalendar';
 
 export function MendesakView() {
   const {
@@ -63,7 +65,7 @@ export function MendesakView() {
           <h1 className="font-headline text-headline-lg text-light-on-surface">Daftar Mendesak</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
             Belum print kritis: <strong className="text-status-critical tabular-nums">{urgentItemCount} item</strong>{' '}
-            ({formatIndonesianNumber(urgentTotalPrs)} prs) lewat {priorityBasisLabel} atau mendekati deadline
+            ({formatIndonesianNumber(urgentTotalPrs)} prs) melewati {priorityBasisLabel} atau mendekati tenggat waktu
           </p>
         </div>
 
@@ -73,8 +75,8 @@ export function MendesakView() {
             {(
               [
                 { id: 'semua', label: 'Semua' },
-                { id: 'lewat-podd', label: `Lewat ${priorityBasisLabel}` },
-                { id: 'kritis', label: 'Kritis ≤ 2 Hari' },
+                { id: 'lewat-podd', label: `Melewati ${priorityBasisLabel}` },
+                { id: 'kritis', label: 'Kritis ≤ 2 Hr Kerja' },
               ] as const
             ).map((tab) => (
               <button
@@ -174,10 +176,10 @@ export function MendesakView() {
                             }`}
                           >
                             {ord.daysDelta < 0
-                              ? `Lewat ${Math.abs(ord.daysDelta)} hr`
+                              ? `Melewati ${Math.abs(ord.daysDelta)} hr kerja`
                               : ord.daysDelta === 0
                               ? 'Hari ini'
-                              : `+${ord.daysDelta} hr`}
+                              : `+${ord.daysDelta} hr kerja`}
                           </span>
                           <div className="text-xs text-light-on-surface-variant tabular-nums">
                             {ord.priorityDate ?? ord.poddDate}
@@ -344,9 +346,9 @@ export function DeadlineLabelView() {
             {(
               [
                 { id: 'semua', label: 'Semua' },
-                { id: 'lewat', label: `Lewat ${priorityBasisLabel}` },
-                { id: '3hari', label: '0–3 Hari' },
-                { id: '7hari', label: '4–7 Hari' },
+                { id: 'lewat', label: `Melewati ${priorityBasisLabel}` },
+                { id: '3hari', label: '0–3 Hr Kerja' },
+                { id: '7hari', label: '4–7 Hr Kerja' },
               ] as const
             ).map((f) => (
               <button
@@ -371,11 +373,11 @@ export function DeadlineLabelView() {
           <thead>
             <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
               <th className="py-2.5 pr-3 font-medium">Deadline Label</th>
-              <th className="py-2.5 px-3 font-medium">Patokan {priorityBasisLabel}</th>
+              <th className="py-2.5 px-3 font-medium">Acuan {priorityBasisLabel}</th>
               <th className="py-2.5 px-3 font-medium">PO / Style</th>
               <th className="py-2.5 px-3 font-medium">Buyer, Material &amp; Sisa Label</th>
               <th className="py-2.5 px-3 font-medium">Grup</th>
-              <th className="py-2.5 px-3 text-right font-medium">Progress</th>
+              <th className="py-2.5 px-3 text-right font-medium">Progres</th>
               <th className="py-2.5 pl-3 text-right font-medium">Detail</th>
             </tr>
           </thead>
@@ -384,7 +386,7 @@ export function DeadlineLabelView() {
               <tr>
                 <td colSpan={7} className="py-8 text-center text-light-on-surface-variant">
                   {orders.length === 0
-                    ? 'Belum ada data PO yang di-upload.'
+                    ? 'Belum ada data PO yang diunggah.'
                     : 'Tidak ada order aktif pada filter deadline ini.'}
                 </td>
               </tr>
@@ -509,7 +511,13 @@ export function DeadlineLabelView() {
 }
 
 export function JadwalTargetView() {
-  const { printerGroups, reallocateGroupCapacity } = useControlSystem();
+  const {
+    printerGroups,
+    reallocateGroupCapacity,
+    todayIso,
+    holidayIsoSet,
+    workingDaysPerWeek,
+  } = useControlSystem();
   const [fromGroup, setFromGroup] = useState<PrinterGroupId>('ADTP');
   const [toGroup, setToGroup] = useState<PrinterGroupId>('RFID');
   const [amountPrs, setAmountPrs] = useState<number>(250000);
@@ -525,30 +533,37 @@ export function JadwalTargetView() {
       <header>
         <h1 className="font-headline text-headline-lg text-light-on-surface">Jadwal &amp; Target Kapasitas</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
-          Sisa belum print per grup printer dan simulasi pengalihan beban kerja (batas ideal {CAPACITY_LIMIT_DAYS} hari kerja)
+          Sisa belum print per grup printer dan estimasi selesai pada pola {workingDaysPerWeek} hari kerja/minggu (Sen–Jum, dikecualikan akhir pekan &amp; tanggal merah; batas ideal {CAPACITY_LIMIT_DAYS} hari kerja)
         </p>
       </header>
 
       {printerGroups.length === 0 ? (
         <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center text-body-sm text-light-on-surface-variant">
-          Belum ada data kapasitas grup printer. Upload data di menu Update Data terlebih dahulu.
+          Belum ada data kapasitas grup printer. Silakan unggah data pada menu Update Data terlebih dahulu.
         </section>
       ) : (
         <>
           <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
             {printerGroups.map((grp) => {
               const overload = grp.queueDays > CAPACITY_LIMIT_DAYS;
+              const est = estimateClearanceCalendarDate(todayIso, grp.queueDays, holidayIsoSet);
               return (
                 <article
                   key={grp.id}
                   className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
                 >
                   <span className="font-headline text-headline-md text-light-on-surface">{grp.name}</span>
-                  <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">{grp.queueDays} hr</p>
+                  <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">{grp.queueDays} hr kerja</p>
                   <p className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
                     Belum print: {formatCompactJuta(grp.queuePrs)} prs
                   </p>
-                  <div className="pt-2 border-t border-light-outline-variant flex items-center justify-between text-xs">
+                  {grp.queueDays > 0 && (
+                    <p className="font-mono-num text-[11px] text-brand-teal tabular-nums">
+                      Est. selesai: {est.finishLabel}
+                      {est.skippedHolidays > 0 ? ` (lewati ${est.skippedHolidays} tgl merah)` : ''}
+                    </p>
+                  )}
+                  <div className="pt-2 border-t border-light-outline-variant flex items-center justify-between text-xs mt-auto">
                     <span className="text-light-on-surface-variant tabular-nums">
                       {grp.machinesActive}/{grp.machinesTotal} mesin · {formatIndonesianNumber(grp.dailyCapacityPrs)}/hr
                     </span>
@@ -565,7 +580,7 @@ export function JadwalTargetView() {
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">Alihkan Beban Antar Grup</h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Pindahkan batch yang kompatibel dari grup overload ke grup yang kapasitasnya masih longgar
+                Pindahkan batch yang kompatibel dari grup dengan beban berlebih ke grup yang masih memiliki kapasitas tersedia
               </p>
             </div>
 
@@ -579,7 +594,7 @@ export function JadwalTargetView() {
                 >
                   {printerGroups.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {g.name} ({g.queueDays} hr)
+                      {g.name} ({g.queueDays} hr kerja)
                     </option>
                   ))}
                 </select>
@@ -594,7 +609,7 @@ export function JadwalTargetView() {
                 >
                   {printerGroups.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {g.name} ({g.queueDays} hr)
+                      {g.name} ({g.queueDays} hr kerja)
                     </option>
                   ))}
                 </select>
@@ -623,6 +638,8 @@ export function JadwalTargetView() {
           </section>
         </>
       )}
+
+      <WorkCalendarPanel />
     </div>
   );
 }
@@ -647,7 +664,7 @@ export function PenugasanPicView() {
 
       {pics.length === 0 ? (
         <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center text-body-sm text-light-on-surface-variant">
-          Belum ada data operator PIC. Upload laporan Printer &amp; Material atau file JSON Python ETL di menu Update Data.
+          Belum ada data operator PIC. Silakan unggah laporan Printer &amp; Material atau file JSON Python ETL pada menu Update Data.
         </section>
       ) : (
         <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
@@ -816,7 +833,7 @@ export function SpecialLabelView() {
       <header>
         <h1 className="font-headline text-headline-lg text-light-on-surface">Special Label (CS)</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
-          Pantau status approval artwork &amp; data variabel (CS = Y) sebelum order naik mesin
+          Pantau status approval artwork &amp; data variabel (CS = Y) sebelum order diproses pada mesin cetak
         </p>
       </header>
 
@@ -861,7 +878,7 @@ export function SpecialLabelView() {
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-light-on-surface-variant">
                     {orders.length === 0
-                      ? 'Belum ada data PO yang di-upload.'
+                      ? 'Belum ada data PO yang diunggah.'
                       : 'Tidak ada order special label.'}
                   </td>
                 </tr>
@@ -880,7 +897,7 @@ export function SpecialLabelView() {
                   <td className="py-3 px-3 text-right tabular-nums font-semibold">
                     {formatIndonesianNumber(ord.qtyPrs)}
                   </td>
-                  <td className="py-3 px-3 tabular-nums">{ord.daysDelta} hari</td>
+                  <td className="py-3 px-3 tabular-nums">{ord.daysDelta} hr kerja</td>
                   <td
                     className={`py-3 px-3 font-label text-label-sm ${
                       ord.csReady === 'N' ? 'text-status-warning' : 'text-status-safe'

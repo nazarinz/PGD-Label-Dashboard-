@@ -14,6 +14,12 @@ import {
   TrackingOrder,
   ValidationIssue,
 } from '../types';
+import {
+  addWorkDays,
+  countWorkingDaysDiff,
+  getLocalTodayIso,
+  isValidIsoDate,
+} from './workCalendar';
 
 export type ParityCode = 'N' | 'D' | 'P' | 'B' | 'A';
 export type PriorityDateField = 'podd' | 'lpd' | 'cutting' | 'assembly';
@@ -54,6 +60,7 @@ export interface ParsedDailyOutputResult {
   latestDateLabel: string;
   rowCount: number;
   validationIssues: ValidationIssue[];
+  detectedPics?: PicOperator[];
 }
 
 export interface ParsedPrinterMaterialResult {
@@ -114,6 +121,19 @@ export function cleanIdText(value: unknown): string {
   return /^\d+\.0+$/.test(str) ? str.replace(/\.0+$/, '') : str;
 }
 
+/**
+ * Ensure numeric PO numbers have 10 digits by left-padding with leading zeros
+ * (e.g. 902868791 -> 0902868791).
+ */
+export function formatPoNumber10Digits(value: unknown): string {
+  const cleaned = cleanIdText(value);
+  if (!cleaned) return '';
+  if (/^\d{1,9}$/.test(cleaned)) {
+    return cleaned.padStart(10, '0');
+  }
+  return cleaned;
+}
+
 function parseNumber(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return Math.max(0, Math.round(value));
@@ -163,7 +183,10 @@ export function formatExcelDateUtcShifted(date: Date): { iso: string; display: s
   };
 }
 
-export function parseExcelOrStringDate(value: unknown): { iso: string | null; display: string | null } {
+export function parseExcelOrStringDate(
+  value: unknown,
+  fallbackYear?: number
+): { iso: string | null; display: string | null } {
   if (value === null || value === undefined || value === '') {
     return { iso: null, display: null };
   }
@@ -218,6 +241,24 @@ export function parseExcelOrStringDate(value: unknown): { iso: string | null; di
     }
     if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
       return { iso: `${y}-${pad2(m)}-${pad2(d)}`, display: `${m}/${d}/${y}` };
+    }
+  }
+
+  // Optional M/D short date (e.g. Cutting "11/13" or Assembly "12/17") when year context is provided
+  if (fallbackYear !== undefined) {
+    const shortMatch = raw.match(/^(\d{1,2})[/-](\d{1,2})$/);
+    if (shortMatch) {
+      const first = Number(shortMatch[1]);
+      const second = Number(shortMatch[2]);
+      let m = first;
+      let d = second;
+      if (first > 12 && second <= 12) {
+        d = first;
+        m = second;
+      }
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return { iso: `${fallbackYear}-${pad2(m)}-${pad2(d)}`, display: `${m}/${d}/${fallbackYear}` };
+      }
     }
   }
 
@@ -334,9 +375,14 @@ export function classifyLabelCellParity(
     return { code: 'N', itemCode: itemText || 'NO NEED' };
   }
 
-  // Step 2: Excel Date type
+  // Step 2: Excel Date type (Date object or Excel numeric serial date 20000..90000)
   if (cellRaw instanceof Date && !Number.isNaN(cellRaw.getTime())) {
     const parsed = formatExcelDateUtcShifted(cellRaw);
+    return { code: 'D', itemCode: itemText, dateDisplay: parsed.display };
+  }
+  if (typeof cellRaw === 'number' && Number.isFinite(cellRaw) && cellRaw > 20000 && cellRaw < 90000) {
+    const utcMs = Date.UTC(1899, 11, 30) + Math.round(cellRaw * 86400 * 1000);
+    const parsed = formatExcelDateUtcShifted(new Date(utcMs));
     return { code: 'D', itemCode: itemText, dateDisplay: parsed.display };
   }
 
@@ -458,6 +504,177 @@ interface ColumnMap {
 
 function findSheetName(sheetNames: string[], expectedNormalized: string): string | undefined {
   return sheetNames.find((name) => normalizeHeader(name) === expectedNormalized);
+}
+
+function readWorkbookFromBuffer(buffer: ArrayBuffer | Uint8Array): XLSX.WorkBook {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const isZip = bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+  const isOle = bytes.length >= 4 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
+
+  if (!isZip && !isOle && bytes.length > 0) {
+    const sampleLen = Math.min(bytes.length, 512);
+    let hasNullByte = false;
+    for (let i = 0; i < sampleLen; i++) {
+      if (bytes[i] === 0) {
+        hasNullByte = true;
+        break;
+      }
+    }
+    if (!hasNullByte) {
+      const text = new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+      const trimmedStart = text.trimStart().toLowerCase();
+      if (!trimmedStart.startsWith('<?xml') && !trimmedStart.startsWith('<html') && !trimmedStart.startsWith('<!doctype')) {
+        return XLSX.read(text, { type: 'string', raw: true });
+      }
+    }
+  }
+
+  return XLSX.read(bytes, { type: 'array', cellDates: true });
+}
+
+function sheetContainsTrackingHeaders(sheet: XLSX.WorkSheet): boolean {
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: true });
+  for (let r = 0; r < Math.min(rows.length, 25); r++) {
+    const normalizedCells = (rows[r] ?? []).map(normalizeHeader);
+    const hasPo = normalizedCells.some((c) => c === 'po no' || c === 'po number' || c === 'no po');
+    if (!hasPo) continue;
+    const hasCoreSibling = normalizedCells.some(
+      (c) =>
+        c === 'order quantity' ||
+        c === 'qty' ||
+        c === 'qty (prs)' ||
+        c === 'quantity' ||
+        c === 'order qty' ||
+        c === 'so' ||
+        c === 'new so fvb' ||
+        c === 'po delivery date' ||
+        c === 'podd' ||
+        c === 'lpd'
+    );
+    if (hasCoreSibling) return true;
+  }
+  return false;
+}
+
+function findTrackingSheetName(workbook: XLSX.WorkBook): string | undefined {
+  const exact = findSheetName(workbook.SheetNames, 'lpd all');
+  if (exact) return exact;
+
+  const partialLpd = workbook.SheetNames.find((name) => {
+    const n = normalizeHeader(name);
+    return (n.includes('lpd all') || n.includes('tracking')) && !n.includes('cancel');
+  });
+  if (partialLpd && sheetContainsTrackingHeaders(workbook.Sheets[partialLpd])) {
+    return partialLpd;
+  }
+
+  const prioritized = [
+    ...workbook.SheetNames.filter((name) => {
+      const n = normalizeHeader(name);
+      return (
+        !n.includes('cancel') &&
+        !n.includes('summary output') &&
+        !n.includes('material stock') &&
+        !n.includes('printer inhouse')
+      );
+    }),
+    ...workbook.SheetNames,
+  ];
+  const seen = new Set<string>();
+  for (const name of prioritized) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const sheet = workbook.Sheets[name];
+    if (sheet && sheetContainsTrackingHeaders(sheet)) {
+      return name;
+    }
+  }
+
+  return workbook.SheetNames.length === 1 ? workbook.SheetNames[0] : undefined;
+}
+
+function sheetContainsDailyMatrixHeaders(sheet: XLSX.WorkSheet): {
+  headerRowIdx: number;
+  nameCol: number;
+  itemCol: number;
+  qtyCol: number;
+  dateCols: Array<{ colIdx: number; isoDate: string }>;
+} | null {
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: true });
+  const currentYear = new Date().getFullYear();
+
+  for (let r = 0; r < Math.min(rows.length, 15); r++) {
+    const row = rows[r] ?? [];
+    const normCells = row.map(normalizeHeader);
+    const nameCol = normCells.findIndex((c) => c === 'name' || c === 'pic' || c === 'operator');
+    const itemCol = normCells.findIndex((c) => c === 'label item' || c === 'label');
+    const qtyCol = normCells.findIndex((c) => c === 'qty' || c === 'metric' || c === 'remark');
+    if (nameCol === -1 || itemCol === -1 || qtyCol === -1) continue;
+
+    const dateCols: Array<{ colIdx: number; isoDate: string }> = [];
+    for (let c = 0; c < row.length; c++) {
+      if (c === nameCol || c === itemCol || c === qtyCol) continue;
+      const parsed = parseExcelOrStringDate(row[c], currentYear);
+      if (parsed.iso) {
+        dateCols.push({ colIdx: c, isoDate: parsed.iso });
+      }
+    }
+    if (dateCols.length >= 1) {
+      return { headerRowIdx: r, nameCol, itemCol, qtyCol, dateCols };
+    }
+  }
+  return null;
+}
+
+function detectWorkbookKind(workbook: XLSX.WorkBook): 'tracking' | 'daily' | 'printer' | null {
+  const hasSummaryOutput = Boolean(
+    findSheetName(workbook.SheetNames, 'summary output status') ??
+      workbook.SheetNames.find((n) => normalizeHeader(n).includes('summary output status'))
+  );
+  if (hasSummaryOutput) return 'daily';
+
+  const hasMaterialOrPrinter = Boolean(
+    findSheetName(workbook.SheetNames, 'material stock') ??
+      findSheetName(workbook.SheetNames, 'printer inhouse') ??
+      workbook.SheetNames.find(
+        (n) => normalizeHeader(n).includes('material stock') || normalizeHeader(n).includes('printer inhouse')
+      )
+  );
+  if (hasMaterialOrPrinter) return 'printer';
+
+  const hasDailyMatrix = workbook.SheetNames.some((n) =>
+    Boolean(sheetContainsDailyMatrixHeaders(workbook.Sheets[n]))
+  );
+  if (hasDailyMatrix) return 'daily';
+
+  if (
+    findSheetName(workbook.SheetNames, 'lpd all') ||
+    workbook.SheetNames.some((n) => sheetContainsTrackingHeaders(workbook.Sheets[n]))
+  ) {
+    return 'tracking';
+  }
+  return null;
+}
+
+export function detectExcelWorkbookKind(
+  buffer: ArrayBuffer | Uint8Array
+): 'tracking' | 'daily' | 'printer' | null {
+  try {
+    const workbook = readWorkbookFromBuffer(buffer);
+    return detectWorkbookKind(workbook);
+  } catch {
+    return null;
+  }
+}
+
+export function detectTableTextKind(text: string): 'tracking' | 'daily' | 'printer' | null {
+  try {
+    const cleaned = text.replace(/^\uFEFF/, '');
+    const workbook = XLSX.read(cleaned, { type: 'string', raw: true });
+    return detectWorkbookKind(workbook);
+  } catch {
+    return null;
+  }
 }
 
 function buildColumnMap(rows: unknown[][]): { headerEndRow: number; cols: ColumnMap } {
@@ -677,15 +894,13 @@ function readCancelledSos(workbook: XLSX.WorkBook): Set<string> {
   return cancelSet;
 }
 
-export function parseTrackingBuffer(
-  buffer: ArrayBuffer | Uint8Array,
+export function parseTrackingWorkbook(
+  workbook: XLSX.WorkBook,
   options: TrackingParseOptions = {}
 ): ParsedTrackingResult {
-  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
-  const lpdAllName = findSheetName(workbook.SheetNames, 'lpd all');
-  const sheetName = lpdAllName ?? (workbook.SheetNames.length === 1 ? workbook.SheetNames[0] : undefined);
+  const sheetName = findTrackingSheetName(workbook);
   if (!sheetName) {
-    throw new Error('Sheet "LPD ALL" tidak ditemukan di file Tracking Report.');
+    throw new Error('Sheet "LPD ALL" atau tabel Tracking Report dengan kolom PO No tidak ditemukan.');
   }
 
   const sheet = workbook.Sheets[sheetName];
@@ -724,7 +939,7 @@ export function parseTrackingBuffer(
 
   for (let r = headerEndRow + 1; r < rows.length; r++) {
     const row = rows[r] ?? [];
-    const poNumber = cleanIdText(row[cols.poNo]);
+    const poNumber = formatPoNumber10Digits(row[cols.poNo]);
     if (!poNumber) continue;
 
     const poLower = poNumber.toLowerCase();
@@ -762,9 +977,27 @@ export function parseTrackingBuffer(
     if (!poddParsed.iso) missingPoddCount += 1;
     const lpdParsed = cols.lpd !== -1 ? parseExcelOrStringDate(row[cols.lpd]) : { iso: null, display: null };
     const psddParsed = cols.psdd !== -1 ? parseExcelOrStringDate(row[cols.psdd]) : { iso: null, display: null };
-    const cuttingParsed = cols.cutting !== -1 ? parseExcelOrStringDate(row[cols.cutting]) : { iso: null, display: null };
-    const assemblyParsed = cols.assembly !== -1 ? parseExcelOrStringDate(row[cols.assembly]) : { iso: null, display: null };
     const planParsed = cols.planDate !== -1 ? parseExcelOrStringDate(row[cols.planDate]) : { iso: null, display: null };
+
+    const anchorIso = poddParsed.iso ?? lpdParsed.iso ?? psddParsed.iso ?? planParsed.iso;
+    const anchorYear = anchorIso ? Number(anchorIso.slice(0, 4)) : undefined;
+    const anchorMonth = anchorIso ? Number(anchorIso.slice(5, 7)) : undefined;
+
+    const resolveShortDate = (cellVal: unknown): { iso: string | null; display: string | null } => {
+      const full = parseExcelOrStringDate(cellVal);
+      if (full.iso || anchorYear === undefined) return full;
+      const candidate = parseExcelOrStringDate(cellVal, anchorYear);
+      if (!candidate.iso || anchorMonth === undefined) return candidate;
+      const candMonth = Number(candidate.iso.slice(5, 7));
+      // Handle year crossover when PODD is in Jan/Feb and Cutting/Assembly is in Oct/Nov/Dec
+      if (anchorMonth <= 3 && candMonth >= 10) {
+        return parseExcelOrStringDate(cellVal, anchorYear - 1);
+      }
+      return candidate;
+    };
+
+    const cuttingParsed = cols.cutting !== -1 ? resolveShortDate(row[cols.cutting]) : { iso: null, display: null };
+    const assemblyParsed = cols.assembly !== -1 ? resolveShortDate(row[cols.assembly]) : { iso: null, display: null };
 
     const basePoddDate = poddParsed.iso ?? lpdParsed.iso ?? psddParsed.iso ?? planParsed.iso ?? addDaysIso(referenceIso, 14);
 
@@ -940,6 +1173,7 @@ export function parseTrackingBuffer(
       rfidType: isRfid ? 'RFID' : 'Non-RFID',
       deadlineLabelDate,
       daysDelta,
+      referenceDateIso: referenceIso,
       urgency,
       csReady,
       isSpecialLabel,
@@ -1017,6 +1251,23 @@ export function parseTrackingBuffer(
   };
 }
 
+export function parseTrackingBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  options: TrackingParseOptions = {}
+): ParsedTrackingResult {
+  const workbook = readWorkbookFromBuffer(buffer);
+  return parseTrackingWorkbook(workbook, options);
+}
+
+export function parseTrackingText(
+  text: string,
+  options: TrackingParseOptions = {}
+): ParsedTrackingResult {
+  const cleaned = text.replace(/^\uFEFF/, '');
+  const workbook = XLSX.read(cleaned, { type: 'string', raw: true });
+  return parseTrackingWorkbook(workbook, options);
+}
+
 export async function parseTrackingFile(
   file: File,
   options: TrackingParseOptions = {}
@@ -1034,16 +1285,307 @@ function parseMinutesText(txt: unknown): number {
   return Math.round((h ? Number(h[1]) * 60 : 0) + (m ? Number(m[1]) : 0));
 }
 
-export function parseDailyOutputBuffer(
-  buffer: ArrayBuffer | Uint8Array,
-  pics: PicOperator[]
+function inferMatrixLabelItemGroup(labelItem: string, sectionHint: string): PrinterGroupId {
+  const txt = `${labelItem}`.toLowerCase();
+  if (
+    txt.includes('rfid') ||
+    txt.includes('hsd2erf') ||
+    txt.includes('samhtprf') ||
+    txt.includes('samhtsrf')
+  ) {
+    return 'RFID';
+  }
+  if (
+    sectionHint === 'PAXAR' ||
+    txt.includes('atll') ||
+    txt.includes('atls') ||
+    txt.includes('paxar') ||
+    txt.includes('taffeta')
+  ) {
+    return 'Snap 500';
+  }
+  if (
+    txt.includes('chandean') ||
+    txt.includes('chlcfw') ||
+    txt.includes('chlhsd2') ||
+    txt.includes('chtisrael') ||
+    txt.includes('chtkinft') ||
+    txt.includes('cvpricet') ||
+    /\bhsd2\b/.test(txt) ||
+    txt.includes('hsd2e,') ||
+    txt.includes('hsd2kr') ||
+    txt.includes('satin')
+  ) {
+    return 'Snap 700';
+  }
+  return 'ADTP';
+}
+
+function parseDailyMatrixSheet(
+  sheet: XLSX.WorkSheet,
+  header: NonNullable<ReturnType<typeof sheetContainsDailyMatrixHeaders>>,
+  pics: PicOperator[],
+  referenceYear?: number
 ): ParsedDailyOutputResult {
-  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', raw: true });
+  const headerRow = rows[header.headerRowIdx] ?? [];
+  const resolvedYear = referenceYear ?? new Date().getFullYear();
+
+  const dateColumns = header.dateCols.map((dc) => {
+    const parsed = parseExcelOrStringDate(headerRow[dc.colIdx], resolvedYear);
+    return { colIdx: dc.colIdx, isoDate: parsed.iso ?? dc.isoDate };
+  });
+
+  const existingPicByName = new Map<string, PicOperator>();
+  pics.forEach((p) => existingPicByName.set(p.name.toLowerCase(), p));
+
+  const picOutputTotals = new Map<string, Partial<Record<PrinterGroupId, number>>>();
+  const picDisplayNameBySlug = new Map<string, string>();
+  const getPicId = (rawName: string): string => {
+    const existing = existingPicByName.get(rawName.toLowerCase());
+    if (existing) return existing.id;
+    const slug = rawName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const id = `pic-matrix-${slug || 'op'}`;
+    picDisplayNameBySlug.set(id, rawName);
+    return id;
+  };
+
+  const dayMap = new Map<
+    string,
+    {
+      output: number;
+      byGroup: Record<PrinterGroupId, number>;
+      byPic: Record<string, number>;
+      notes: Set<string>;
+      lossByGroup: Partial<Record<PrinterGroupId, string>>;
+      lossByPic: Record<string, string>;
+      hasActivity: boolean;
+    }
+  >();
+
+  const ensureDay = (isoDate: string) => {
+    let day = dayMap.get(isoDate);
+    if (!day) {
+      day = {
+        output: 0,
+        byGroup: { ADTP: 0, 'Snap 700': 0, 'Snap 500': 0, RFID: 0 },
+        byPic: {},
+        notes: new Set(),
+        lossByGroup: {},
+        lossByPic: {},
+        hasActivity: false,
+      };
+      dayMap.set(isoDate, day);
+    }
+    return day;
+  };
+
+  let currentName = '';
+  let currentLabelItem = '';
+  let currentSection = '';
+  let lastGroupByPic = new Map<string, PrinterGroupId>();
+  let processedRows = 0;
+
+  const rawUnitMap = new Map<string, { isoDate: string; grp: PrinterGroupId; picId: string; rawSum: number }>();
+
+  for (let r = header.headerRowIdx + 1; r < rows.length; r++) {
+    const row = rows[r] ?? [];
+    const rawName = cleanCellText(row[header.nameCol]);
+    const rawItem = cleanCellText(row[header.itemCol]);
+    const rawQtyMetric = cleanCellText(row[header.qtyCol]);
+    const itemLower = rawItem.toLowerCase();
+    const nameLower = rawName.toLowerCase();
+    const metricLower = rawQtyMetric.toLowerCase();
+
+    // Stop at monthly summary table footer so totals are never double-counted
+    if (itemLower.includes('monthly total qty') || nameLower.includes('monthly total qty')) {
+      break;
+    }
+
+    // Section separators (e.g. "Shipping mark & Packing plan")
+    if (nameLower.includes('shipping mark') && nameLower.includes('packing plan')) {
+      currentName = '';
+      currentLabelItem = '';
+      continue;
+    }
+
+    if (rawName) {
+      currentName = rawName;
+      currentLabelItem = '';
+    }
+    if (rawItem) {
+      currentLabelItem = rawItem;
+      const upperItem = rawItem.toUpperCase();
+      if (upperItem === 'PAXAR') currentSection = 'PAXAR';
+      else if (upperItem === 'AVERYIPPS') currentSection = 'AVERYIPPS';
+      else if (upperItem.includes('SHIPPING MARK')) currentSection = 'SHIPPING';
+    }
+
+    if (!currentName || !metricLower) continue;
+
+    // Skip coordinator demand rows, totals, and PO-count packing plan rows
+    if (
+      metricLower.includes('ila send') ||
+      metricLower.includes('total printing') ||
+      metricLower.includes('released to production') ||
+      metricLower.includes('stock qty') ||
+      metricLower === 'po qty (po)' ||
+      currentLabelItem.toLowerCase() === 'packing plan'
+    ) {
+      continue;
+    }
+
+    const isPrintedMetric = metricLower.startsWith('printed qty');
+    const isReasonMetric = metricLower === 'reason' || metricLower.startsWith('reason');
+    if (!isPrintedMetric && !isReasonMetric) continue;
+
+    processedRows += 1;
+    const picId = getPicId(currentName);
+    const grp = isPrintedMetric
+      ? inferMatrixLabelItemGroup(currentLabelItem, currentSection)
+      : lastGroupByPic.get(picId) ?? inferMatrixLabelItemGroup(currentLabelItem, currentSection);
+    if (isPrintedMetric) {
+      lastGroupByPic.set(picId, grp);
+    }
+
+    for (const dc of dateColumns) {
+      const cell = row[dc.colIdx];
+      if (isPrintedMetric) {
+        const rawNum = parseOptionalNumber(cell);
+        if (rawNum === null || rawNum <= 0) continue;
+        const unitKey = `${dc.isoDate}|${grp}|${picId}`;
+        const prev = rawUnitMap.get(unitKey);
+        if (prev) {
+          prev.rawSum += rawNum;
+        } else {
+          rawUnitMap.set(unitKey, { isoDate: dc.isoDate, grp, picId, rawSum: rawNum });
+        }
+      } else if (isReasonMetric) {
+        const reasonText = cleanCellText(cell);
+        if (!reasonText) continue;
+        const day = ensureDay(dc.isoDate);
+        day.notes.add(`${currentName}: ${reasonText}`);
+        const prevPicReason = day.lossByPic[picId];
+        day.lossByPic[picId] = prevPicReason ? `${prevPicReason}; ${reasonText}` : reasonText;
+        if (!day.lossByGroup[grp]) {
+          day.lossByGroup[grp] = `${currentName}: ${reasonText}`;
+        }
+      }
+    }
+  }
+
+  for (const item of rawUnitMap.values()) {
+    // Snap 500 (PAXAR / ATLL / ATLS) Printed Qty is reported in pcs -> divide by 2 once per (date, pic)
+    const qtyPrs = item.grp === 'Snap 500' ? Math.round(item.rawSum / 2) : Math.round(item.rawSum);
+    const day = ensureDay(item.isoDate);
+    day.output += qtyPrs;
+    day.byGroup[item.grp] += qtyPrs;
+    day.byPic[item.picId] = (day.byPic[item.picId] ?? 0) + qtyPrs;
+    day.hasActivity = true;
+
+    const totals = picOutputTotals.get(item.picId) ?? {};
+    totals[item.grp] = (totals[item.grp] ?? 0) + qtyPrs;
+    picOutputTotals.set(item.picId, totals);
+  }
+
+  const dailyOutputs: DailyOutputRecord[] = [...dayMap.entries()]
+    .filter(([, d]) => d.output > 0)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .slice(-14)
+    .map(([isoDate, d]) => ({
+      isoDate,
+      dateLabel: formatShortDateId(isoDate),
+      outputPrs: d.output,
+      targetPrs: 275000,
+      downtimeMinutes: 0,
+      note: [...d.notes].slice(0, 3).join(' · ') || 'Operasi normal',
+      byGroup: d.byGroup,
+      byPic: d.byPic,
+      lossReasonsByGroup: d.lossByGroup,
+      lossReasonsByPic: d.lossByPic,
+    }));
+
+  if (dailyOutputs.length === 0) {
+    throw new Error('Tidak ada baris "Printed Qty (pcs)" bernilai > 0 pada tabel Daily Output.');
+  }
+
+  const latestDay = dailyOutputs[dailyOutputs.length - 1];
+  const detectedPics: PicOperator[] = [...picOutputTotals.entries()].map(([picId, totals]) => {
+    const existing = pics.find((p) => p.id === picId);
+    let primaryGroup: PrinterGroupId = existing?.primaryGroup ?? 'ADTP';
+    let bestQty = -1;
+    for (const [grp, qty] of Object.entries(totals) as Array<[PrinterGroupId, number]>) {
+      if (qty > bestQty) {
+        bestQty = qty;
+        primaryGroup = grp;
+      }
+    }
+    const defaultCap =
+      primaryGroup === 'Snap 500'
+        ? 27500
+        : primaryGroup === 'Snap 700'
+        ? 36000
+        : primaryGroup === 'RFID'
+        ? 34500
+        : 35000;
+    const todayOut = latestDay.byPic?.[picId] ?? 0;
+    const dailyTargetPrs = existing?.dailyTargetPrs ?? defaultCap;
+
+    return {
+      id: picId,
+      name: existing?.name ?? picDisplayNameBySlug.get(picId) ?? picId,
+      shift: existing?.shift ?? 'Shift 1 (07:00–15:00)',
+      primaryGroup,
+      machineCode:
+        existing?.machineCode ??
+        (primaryGroup === 'Snap 500'
+          ? 'PAXAR Snap 500'
+          : primaryGroup === 'RFID'
+          ? 'AVERYIPPS RFID'
+          : primaryGroup === 'Snap 700'
+          ? 'AVERYIPPS Snap 700'
+          : 'AVERYIPPS ADTP'),
+      dailyTargetPrs,
+      todayOutputPrs: todayOut,
+      efficiencyPct: Math.min(130, Math.round((todayOut / Math.max(1, dailyTargetPrs)) * 100)),
+    };
+  });
+
+  return {
+    dailyOutputs,
+    latestDateLabel: latestDay.dateLabel,
+    rowCount: processedRows,
+    validationIssues: [
+      {
+        level: 'info',
+        message: `Format Daily Output Matriks (${detectedPics.length} PIC, ${dailyOutputs.length} hari aktif, konversi Snap 500 pcs/2 ke prs).`,
+      },
+    ],
+    detectedPics,
+  };
+}
+
+export function parseDailyOutputWorkbook(
+  workbook: XLSX.WorkBook,
+  pics: PicOperator[],
+  referenceYear?: number
+): ParsedDailyOutputResult {
   const sheetName =
     findSheetName(workbook.SheetNames, 'summary output status') ??
     workbook.SheetNames.find((n) => normalizeHeader(n).includes('summary output status'));
+
   if (!sheetName) {
-    throw new Error('Sheet "Summary Output Status" tidak ditemukan.');
+    for (const candidateName of workbook.SheetNames) {
+      const sheet = workbook.Sheets[candidateName];
+      const matrixHeader = sheet ? sheetContainsDailyMatrixHeaders(sheet) : null;
+      if (matrixHeader) {
+        return parseDailyMatrixSheet(sheet, matrixHeader, pics, referenceYear);
+      }
+    }
+    throw new Error('Sheet "Summary Output Status" atau tabel Daily Output (Name, Label item, Qty, tanggal) tidak ditemukan.');
   }
 
   const sheet = workbook.Sheets[sheetName];
@@ -1198,6 +1740,25 @@ export function parseDailyOutputBuffer(
     rowCount: rows.length,
     validationIssues: [],
   };
+}
+
+export function parseDailyOutputBuffer(
+  buffer: ArrayBuffer | Uint8Array,
+  pics: PicOperator[],
+  referenceYear?: number
+): ParsedDailyOutputResult {
+  const workbook = readWorkbookFromBuffer(buffer);
+  return parseDailyOutputWorkbook(workbook, pics, referenceYear);
+}
+
+export function parseDailyOutputText(
+  text: string,
+  pics: PicOperator[],
+  referenceYear?: number
+): ParsedDailyOutputResult {
+  const cleaned = text.replace(/^\uFEFF/, '');
+  const workbook = XLSX.read(cleaned, { type: 'string', raw: true });
+  return parseDailyOutputWorkbook(workbook, pics, referenceYear);
 }
 
 export async function parseDailyOutputExcel(
@@ -1543,18 +2104,40 @@ export function schedulePendingQueue(
 }
 
 // ===================================================== 4b. PRIORITY BASIS SWITCH (PODD <-> LPD)
+export interface ProjectOrderOptions {
+  workdayMode?: boolean;
+  holidayIsoSet?: Set<string>;
+  referenceIso?: string;
+}
+
 export function projectOrderForPriorityBasis(
   order: TrackingOrder,
-  basis: PriorityDateBasis
+  basis: PriorityDateBasis,
+  options?: ProjectOrderOptions
 ): TrackingOrder {
   const basePodd = order.rawPoddDate ?? order.poddDate;
   const targetDate = basis === 'lpd' && order.lpdDate ? order.lpdDate : basePodd;
-  const isoRegex = /^\d{4}-\d{2}-\d{2}$/;
-  const shift =
-    isoRegex.test(targetDate) && isoRegex.test(order.poddDate)
-      ? diffIsoDays(targetDate, order.poddDate)
-      : 0;
-  const daysDelta = order.daysDelta + shift;
+
+  let daysDelta: number;
+  let workingDaysDelta = order.workingDaysDelta;
+  let deadlineLabelDate = order.deadlineLabelDate;
+
+  if (options?.workdayMode && isValidIsoDate(targetDate)) {
+    const holidays = options.holidayIsoSet ?? new Set<string>();
+    const refIso = options.referenceIso ?? order.referenceDateIso ?? getLocalTodayIso();
+    workingDaysDelta = countWorkingDaysDiff(targetDate, refIso, holidays);
+    daysDelta = workingDaysDelta;
+    if (!order.lpdDate && isValidIsoDate(basePodd)) {
+      deadlineLabelDate = addWorkDays(basePodd, -7, holidays);
+    }
+  } else {
+    const shift =
+      isValidIsoDate(targetDate) && isValidIsoDate(order.poddDate)
+        ? diffIsoDays(targetDate, order.poddDate)
+        : 0;
+    daysDelta = order.daysDelta + shift;
+  }
+
   const urgency: OrderUrgency =
     daysDelta < 0
       ? 'lewat-podd'
@@ -1566,10 +2149,13 @@ export function projectOrderForPriorityBasis(
 
   return {
     ...order,
+    poNumber: formatPoNumber10Digits(order.poNumber) || order.poNumber,
     poddDate: basePodd,
     rawPoddDate: basePodd,
     priorityDate: targetDate,
+    deadlineLabelDate,
     daysDelta,
+    workingDaysDelta,
     urgency,
   };
 }

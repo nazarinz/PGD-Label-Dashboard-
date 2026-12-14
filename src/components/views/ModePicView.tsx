@@ -45,14 +45,14 @@ export function ModePicView() {
           <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center flex flex-col items-center gap-3 w-full">
             <h2 className="font-headline text-headline-md text-light-on-surface">Belum ada data PIC &amp; order</h2>
             <p className="font-body text-body-sm text-light-on-surface-variant max-w-md">
-              Upload laporan Printer &amp; Material atau file JSON hasil Python ETL di menu Update Data terlebih dahulu.
+              Silakan unggah laporan Printer &amp; Material atau file JSON hasil Python ETL pada menu Update Data terlebih dahulu.
             </p>
             <button
               type="button"
               onClick={() => setActiveSection('data-update')}
               className="mt-1 px-4 py-2.5 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90"
             >
-              Upload Data Sekarang
+              Unggah Data Sekarang
             </button>
           </div>
         </main>
@@ -153,10 +153,10 @@ export function ModePicView() {
           {picOrders.length === 0 ? (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center">
               <p className="font-headline text-headline-md text-light-on-surface">
-                Semua order untuk {activePic.name} sudah selesai.
+                Seluruh order untuk {activePic.name} telah selesai.
               </p>
               <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
-                Pilih operator lain di atas atau kembali ke dashboard untuk assign batch baru.
+                Pilih operator lain di atas atau kembali ke dashboard untuk menugaskan batch baru.
               </p>
             </div>
           ) : (
@@ -197,8 +197,8 @@ export function ModePicView() {
                           }
                         >
                           {ord.daysDelta < 0
-                            ? `Lewat ${priorityBasisLabel} ${Math.abs(ord.daysDelta)} hari`
-                            : `${priorityBasisLabel} ${ord.daysDelta} hari lagi`}
+                            ? `Melewati ${priorityBasisLabel} ${Math.abs(ord.daysDelta)} hari kerja`
+                            : `${priorityBasisLabel} ${ord.daysDelta} hari kerja tersisa`}
                           {ord.priorityDate ? ` (${ord.priorityDate})` : ''}
                         </span>
                         {ord.csReady === 'N' && (

@@ -92,6 +92,10 @@ class TestParserParity(unittest.TestCase):
     def test_dates_and_fifo_schedule_parity(self):
         self.assertIsNone(label_etl._parse_date("11/24ok"))
         self.assertEqual(label_etl._parse_date("11/20/2026").strftime("%Y-%m-%d"), "2026-11-20")
+        self.assertEqual(label_etl._parse_date("11/13", fallback_year=2026).strftime("%Y-%m-%d"), "2026-11-13")
+        serial_code, serial_dt, _ = label_etl.classify_label_parity("ATLL", 46328)
+        self.assertEqual(serial_code, "D")
+        self.assertEqual(serial_dt.strftime("%Y-%m-%d"), "2026-11-02")
         fri = label_etl.pd.Timestamp("2026-11-13")
         self.assertEqual(label_etl.add_working_days(fri, 1).strftime("%Y-%m-%d"), "2026-11-16")
         self.assertEqual(
@@ -197,6 +201,11 @@ class TestParserParity(unittest.TestCase):
                     "A": {"ADTP": 1000, "Snap 700": 0, "Snap 500": 0, "RFID": 0},
                 },
             )
+
+    def test_po_number_10_digit_padding(self):
+        self.assertEqual(label_etl._format_po_10(902868791), "0902868791")
+        self.assertEqual(label_etl._format_po_10("902868791.0"), "0902868791")
+        self.assertEqual(label_etl._format_po_10("0902866632"), "0902866632")
 
 
 if __name__ == "__main__":

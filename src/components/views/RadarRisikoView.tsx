@@ -4,6 +4,7 @@ import { formatIndonesianNumber } from '../../data/initialData';
 import { PrinterGroupId } from '../../types';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { PriorityBasisToggle } from '../PriorityBasisToggle';
+import { estimateClearanceCalendarDate } from '../../utils/workCalendar';
 
 export function RadarRisikoView() {
   const {
@@ -14,6 +15,8 @@ export function RadarRisikoView() {
     priorityBasisLabel,
     urgentItemCount,
     urgentTotalPrs,
+    todayIso,
+    holidayIsoSet,
   } = useControlSystem();
 
   const [selectedGroup, setSelectedGroup] = useState<'Semua' | PrinterGroupId>('Semua');
@@ -73,7 +76,7 @@ export function RadarRisikoView() {
             {urgentItemCount} item ({formatIndonesianNumber(urgentTotalPrs)} prs)
           </p>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            {overdueOrders.length} order prioritas sudah lewat {priorityBasisLabel} dan perlu segera dicetak.
+            {overdueOrders.length} order prioritas telah melewati {priorityBasisLabel} dan perlu segera dicetak.
           </p>
           <button
             type="button"
@@ -92,7 +95,7 @@ export function RadarRisikoView() {
             {csBlockedOrders.length} order tertahan
           </p>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Order special label menunggu konfirmasi CS = Y sebelum bisa naik mesin.
+            Order special label menunggu konfirmasi CS = Y sebelum dapat diproses pada mesin cetak.
           </p>
           <button
             type="button"
@@ -111,14 +114,14 @@ export function RadarRisikoView() {
             {lowMaterials.length} material kritis
           </p>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Stok ribbon, satin, atau inlay RFID menipis dan berisiko menghentikan mesin.
+            Stok ribbon, satin, atau inlay RFID menipis dan berisiko menghentikan operasi mesin.
           </p>
           <button
             type="button"
             onClick={() => setActiveSection('stok-material')}
             className="mt-auto self-start font-label text-label-lg text-brand-teal hover:underline"
           >
-            Cek Stok Material
+            Periksa Stok Material
           </button>
         </article>
       </section>
@@ -159,7 +162,7 @@ export function RadarRisikoView() {
               {printerGroups.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-light-on-surface-variant">
-                    Belum ada data grup printer. Upload data di menu Update Data terlebih dahulu.
+                    Belum ada data grup printer. Silakan unggah data pada menu Update Data terlebih dahulu.
                   </td>
                 </tr>
               ) : (
@@ -187,7 +190,12 @@ export function RadarRisikoView() {
                           {formatIndonesianNumber(grp.queuePrs)} prs
                         </td>
                         <td className="py-3 px-4 text-right tabular-nums font-semibold">
-                          {grp.queueDays} hari kerja
+                          <div>{grp.queueDays} hari kerja</div>
+                          {grp.queueDays > 0 && (
+                            <div className="text-xs font-normal text-light-on-surface-variant">
+                              Est. {estimateClearanceCalendarDate(todayIso, grp.queueDays, holidayIsoSet).finishLabel}
+                            </div>
+                          )}
                         </td>
                         <td className={`py-3 pl-4 font-label text-label-sm ${statusLabel.cls}`}>
                           {statusLabel.text}
@@ -223,7 +231,7 @@ export function RadarRisikoView() {
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-light-on-surface-variant">
                     {orders.length === 0
-                      ? 'Belum ada data PO yang di-upload.'
+                      ? 'Belum ada data PO yang diunggah.'
                       : 'Tidak ada order berisiko tinggi pada grup ini.'}
                   </td>
                 </tr>
@@ -245,11 +253,11 @@ export function RadarRisikoView() {
                     <td className="py-3 px-4 tabular-nums">
                       {ord.daysDelta < 0 ? (
                         <span className="font-label text-label-sm text-status-critical">
-                          Lewat {Math.abs(ord.daysDelta)} hari
+                          Melewati {Math.abs(ord.daysDelta)} hari kerja
                         </span>
                       ) : (
                         <span className="font-label text-label-sm text-status-warning">
-                          {ord.daysDelta} hari lagi
+                          {ord.daysDelta} hari kerja tersisa
                         </span>
                       )}
                       <div className="text-xs text-light-on-surface-variant">

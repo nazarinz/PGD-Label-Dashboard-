@@ -3,22 +3,28 @@ import { DAILY_CAPACITY_TARGET_PRS, useControlSystem } from '../../context/Contr
 import { formatIndonesianNumber, LABEL_CATEGORIES, TODAY_LABEL } from '../../data/initialData';
 import { LabelCategoryKey, PrinterGroupId, PythonDashboardBundle, ValidationIssue } from '../../types';
 import {
+  detectExcelWorkbookKind,
+  detectTableTextKind,
   ParsedDailyOutputResult,
   ParsedPrinterMaterialResult,
   ParsedTrackingResult,
-  parseDailyOutputExcel,
-  parsePrinterMaterialExcel,
+  parseDailyOutputBuffer,
+  parseDailyOutputText,
+  parsePrinterMaterialBuffer,
   parsePythonBundleJson,
-  parseTrackingFile,
+  parseTrackingBuffer,
+  parseTrackingText,
   projectOrderForPriorityBasis,
 } from '../../utils/trackingParser';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { OrderLabelBreakdownPanel, OrderLabelInlineSummary } from '../OrderLabelBreakdown';
 import { PriorityBasisToggle } from '../PriorityBasisToggle';
 import { GoogleSignInButton } from '../GoogleSignInButton';
+import { WorkCalendarPanel } from '../WorkCalendarPanel';
+import { describeCalendarDay } from '../../utils/workCalendar';
 
 export function OutputHarianView() {
-  const { dailyOutputs, addDailyOutputEntry } = useControlSystem();
+  const { dailyOutputs, addDailyOutputEntry, holidays } = useControlSystem();
   const [group, setGroup] = useState<PrinterGroupId>('ADTP');
   const [qty, setQty] = useState<number>(25000);
   const [downtime, setDowntime] = useState<number>(0);
@@ -123,18 +129,24 @@ export function OutputHarianView() {
             {dailyOutputs.length === 0 ? (
               <tr>
                 <td colSpan={8} className="py-8 text-center text-light-on-surface-variant">
-                  Belum ada data output harian. Upload laporan Daily Output di menu Update Data atau input output hari ini di atas.
+                  Belum ada data output harian. Silakan unggah laporan Daily Output pada menu Update Data atau masukkan output hari ini di atas.
                 </td>
               </tr>
             ) : (
               [...dailyOutputs].reverse().map((day) => {
               const pct = Math.round((day.outputPrs / day.targetPrs) * 100);
+              const calInfo = describeCalendarDay(day.isoDate, holidays);
               return (
                 <tr key={day.isoDate} className="hover:bg-light-surface-container-low/60">
                   <td className="py-2.5 pr-3 font-label text-label-lg whitespace-nowrap">
                     {day.dateLabel}
                     {day.isPartial && (
                       <span className="ml-1.5 text-xs text-status-normal font-normal">(berjalan)</span>
+                    )}
+                    {!calInfo.isWorkday && (
+                      <span className="ml-1.5 text-xs text-status-warning font-normal">
+                        ({calInfo.kind === 'holiday' ? 'Tanggal Merah' : 'Akhir Pekan'})
+                      </span>
                     )}
                   </td>
                   <td className="py-2.5 px-3 text-right tabular-nums">{formatIndonesianNumber(day.byGroup.ADTP)}</td>
@@ -231,7 +243,7 @@ export function StokMaterialView() {
               <tr>
                 <td colSpan={7} className="py-8 text-center text-light-on-surface-variant">
                   {materials.length === 0
-                    ? 'Belum ada data stok material. Upload laporan Printer & Material di menu Update Data.'
+                    ? 'Belum ada data stok material. Silakan unggah laporan Printer & Material pada menu Update Data.'
                     : 'Tidak ada material dengan estimasi stok di bawah 3 hari kerja.'}
                 </td>
               </tr>
@@ -544,7 +556,7 @@ export function TrackingSearchView() {
                                 {ord.lpdDate ? `LPD ${ord.lpdDate}` : `PODD ${ord.poddDate}`}
                               </div>
                               <div className="text-xs text-light-on-surface-variant">
-                                {ord.lpdDate ? `PODD ${ord.poddDate}` : 'LPD kosong · fallback PODD'}
+                                {ord.lpdDate ? `PODD ${ord.poddDate}` : 'LPD kosong · beralih ke PODD'}
                               </div>
                             </>
                           ) : (
@@ -627,7 +639,7 @@ export function TrackingSearchView() {
   );
 }
 
-type UploadSourceMode = 'python-json' | 'excel-harian';
+type UploadSourceMode = 'excel-harian' | 'tempel-tabel' | 'python-json';
 type ExcelKind = 'tracking' | 'daily' | 'printer';
 
 export function DataUpdateView() {
@@ -657,9 +669,10 @@ export function DataUpdateView() {
     showToast,
   } = useControlSystem();
 
-  const [sourceMode, setSourceMode] = useState<UploadSourceMode>('python-json');
+  const [sourceMode, setSourceMode] = useState<UploadSourceMode>('excel-harian');
   const [excelKind, setExcelKind] = useState<ExcelKind>('tracking');
   const [selectedFileName, setSelectedFileName] = useState<string>('');
+  const [pastedText, setPastedText] = useState<string>('');
   const [parsedTracking, setParsedTracking] = useState<ParsedTrackingResult | null>(null);
   const [parsedDaily, setParsedDaily] = useState<ParsedDailyOutputResult | null>(null);
   const [parsedPrinter, setParsedPrinter] = useState<ParsedPrinterMaterialResult | null>(null);
@@ -683,31 +696,70 @@ export function DataUpdateView() {
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     clearSelection();
     setSelectedFileName(file.name);
     setIsParsing(true);
 
     try {
-      if (file.name.toLowerCase().endsWith('.json') || sourceMode === 'python-json') {
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.json')) {
+        setSourceMode('python-json');
         const bundle = await parsePythonBundleJson(file);
         setParsedBundle(bundle);
         setValidationIssues(bundle.validationIssues ?? []);
-      } else if (excelKind === 'tracking') {
-        const res = await parseTrackingFile(file);
-        setParsedTracking(res);
-        setValidationIssues(res.validationIssues);
-      } else if (excelKind === 'daily') {
-        const res = await parseDailyOutputExcel(file, pics);
-        setParsedDaily(res);
-        setValidationIssues(res.validationIssues);
       } else {
-        const res = await parsePrinterMaterialExcel(file);
-        setParsedPrinter(res);
-        setValidationIssues(res.validationIssues);
+        setSourceMode('excel-harian');
+        const buffer = await file.arrayBuffer();
+        const detectedKind = detectExcelWorkbookKind(buffer);
+        const targetKind: ExcelKind = detectedKind ?? excelKind;
+        if (detectedKind && detectedKind !== excelKind) {
+          setExcelKind(detectedKind);
+        }
+
+        if (targetKind === 'tracking') {
+          const res = parseTrackingBuffer(buffer);
+          setParsedTracking(res);
+          setValidationIssues(res.validationIssues);
+        } else if (targetKind === 'daily') {
+          const res = parseDailyOutputBuffer(buffer, pics);
+          setParsedDaily(res);
+          setValidationIssues(res.validationIssues);
+        } else {
+          const res = parsePrinterMaterialBuffer(buffer);
+          setParsedPrinter(res);
+          setValidationIssues(res.validationIssues);
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal membaca file.';
+      setParseError(msg);
+      showToast(msg, 'warning');
+    } finally {
+      setIsParsing(false);
+    }
+  };
+
+  const handleParsePastedTable = () => {
+    if (!pastedText.trim()) return;
+    clearSelection();
+    setIsParsing(true);
+    try {
+      const detected = detectTableTextKind(pastedText);
+      if (detected === 'daily') {
+        const res = parseDailyOutputText(pastedText, pics);
+        setSelectedFileName(`Data Daily Output Tempel (${res.dailyOutputs.length} hari)`);
+        setParsedDaily(res);
+        setValidationIssues(res.validationIssues);
+      } else {
+        const res = parseTrackingText(pastedText);
+        setSelectedFileName(`Data Tracking Tempel (${res.orders.length} baris)`);
+        setParsedTracking(res);
+        setValidationIssues(res.validationIssues);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca data tabel yang ditempel.';
       setParseError(msg);
       showToast(msg, 'warning');
     } finally {
@@ -731,6 +783,7 @@ export function DataUpdateView() {
         await importPrinterMaterialReport(selectedFileName, parsedPrinter);
       }
       clearSelection();
+      setPastedText('');
     } finally {
       setIsImporting(false);
     }
@@ -742,7 +795,7 @@ export function DataUpdateView() {
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Update Data &amp; Google Sheets</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Import hasil proses Python ETL (dashboard_bundle.json) atau upload 3 laporan Excel harian, lalu simpan ke Google Sheets
+            Impor hasil proses Python ETL (dashboard_bundle.json) atau unggah 3 laporan Excel harian secara langsung, lalu simpan ke Google Sheets
           </p>
         </div>
         <button
@@ -750,7 +803,7 @@ export function DataUpdateView() {
           onClick={resetAllData}
           className="px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container-low font-label text-label-sm text-light-on-surface self-start"
         >
-          Kosongkan Semua Data
+          Hapus Semua Data Lokal
         </button>
       </header>
 
@@ -792,7 +845,7 @@ export function DataUpdateView() {
               </strong>
               <p className="font-body text-body-sm text-light-on-surface-variant">
                 {googleUser
-                  ? 'Halaman dimuat ulang — klik tombol di samping untuk mengaktifkan kembali akses Google Sheets.'
+                  ? 'Halaman telah dimuat ulang. Silakan pilih tombol di samping untuk mengaktifkan kembali akses Google Sheets.'
                   : 'Gunakan akun Google Anda untuk membuat atau menghubungkan spreadsheet penyimpanan data produksi.'}
               </p>
             </div>
@@ -816,14 +869,14 @@ export function DataUpdateView() {
                     }`}
                   >
                     {hasUnsyncedSheetChanges
-                      ? '· Ada perubahan lokal belum disimpan'
-                      : '· Tersinkron'}
+                      ? '· Terdapat perubahan lokal yang belum disimpan'
+                      : '· Tersinkronisasi'}
                   </span>
                 </div>
                 <span className="font-mono-num text-[11px] text-light-on-surface-variant break-all">
                   ID: {sheetConfig.spreadsheetId}
                   {sheetConfig.lastSyncedAt
-                    ? ` · Terakhir disimpan: ${new Date(sheetConfig.lastSyncedAt).toLocaleString('id-ID')}`
+                    ? ` · Terakhir disimpan pada: ${new Date(sheetConfig.lastSyncedAt).toLocaleString('id-ID')}`
                     : ''}
                 </span>
               </div>
@@ -845,7 +898,7 @@ export function DataUpdateView() {
                 type="button"
                 disabled={isSheetsBusy}
                 onClick={() =>
-                  requestSaveToSpreadsheet('Simpan seluruh data dashboard saat ini ke Google Sheets?')
+                  requestSaveToSpreadsheet('Apakah Anda ingin menyimpan seluruh data dashboard saat ini ke Google Sheets?')
                 }
                 className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity"
               >
@@ -936,7 +989,7 @@ export function DataUpdateView() {
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md">
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-headline text-headline-md text-light-on-surface">Import Data Produksi</h2>
+            <h2 className="font-headline text-headline-md text-light-on-surface">Impor Data Produksi</h2>
             <span
               className={`font-label text-label-sm ${
                 uploadHistory.length === 0 && !adjustments.hasUploadedLiveTracking
@@ -947,9 +1000,9 @@ export function DataUpdateView() {
               }`}
             >
               {uploadHistory.length === 0 && !adjustments.hasUploadedLiveTracking
-                ? 'Belum ada data di-upload'
+                ? 'Belum ada data yang diunggah'
                 : adjustments.isDataStale
-                ? `Perlu update (${adjustments.trackingDaysOld} hari lalu)`
+                ? `Perlu pembaruan (${adjustments.trackingDaysOld} hari yang lalu)`
                 : `Terbaru (${adjustments.trackingDateLabel})`}
             </span>
           </div>
@@ -957,8 +1010,36 @@ export function DataUpdateView() {
           <div
             role="group"
             aria-label="Pilih metode sumber data"
-            className="inline-flex rounded border border-light-outline-variant p-0.5 bg-light-surface self-start"
+            className="inline-flex flex-wrap rounded border border-light-outline-variant p-0.5 bg-light-surface self-start"
           >
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMode('excel-harian');
+                clearSelection();
+              }}
+              className={`px-3 py-1.5 rounded-sm font-label text-label-sm transition-colors ${
+                sourceMode === 'excel-harian'
+                  ? 'bg-light-surface-container-low text-light-on-surface font-semibold'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
+              }`}
+            >
+              Excel Harian (.xlsx / .csv / .tsv)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceMode('tempel-tabel');
+                clearSelection();
+              }}
+              className={`px-3 py-1.5 rounded-sm font-label text-label-sm transition-colors ${
+                sourceMode === 'tempel-tabel'
+                  ? 'bg-light-surface-container-low text-light-on-surface font-semibold'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
+              }`}
+            >
+              Tempel Data Tabel (Excel)
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -972,20 +1053,6 @@ export function DataUpdateView() {
               }`}
             >
               Python ETL (.json)
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSourceMode('excel-harian');
-                clearSelection();
-              }}
-              className={`px-3 py-1.5 rounded-sm font-label text-label-sm transition-colors ${
-                sourceMode === 'excel-harian'
-                  ? 'bg-light-surface-container-low text-light-on-surface font-semibold'
-                  : 'text-light-on-surface-variant hover:text-light-on-surface'
-              }`}
-            >
-              Excel Harian (.xlsx / .csv)
             </button>
           </div>
 
@@ -1017,36 +1084,66 @@ export function DataUpdateView() {
             </div>
           )}
 
-          <label className="border border-dashed border-light-outline-variant hover:border-brand-teal rounded-md p-6 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-colors">
-            <span className="material-symbols-outlined text-[28px] text-brand-teal" aria-hidden="true">
-              upload_file
-            </span>
-            <span className="font-label text-label-lg text-light-on-surface">
-              {selectedFileName ||
-                (sourceMode === 'python-json'
-                  ? 'Pilih file dashboard_bundle.json hasil Python ETL'
+          {sourceMode === 'tempel-tabel' ? (
+            <div className="flex flex-col gap-2">
+              <label className="flex flex-col gap-1.5">
+                <span className="font-label text-label-sm text-light-on-surface">
+                  Salin baris header beserta data Tracking Report atau Daily Output langsung dari Excel (Tab-Separated):
+                </span>
+                <textarea
+                  rows={6}
+                  value={pastedText}
+                  onChange={(e) => {
+                    setPastedText(e.target.value);
+                    if (parsedTracking || parsedDaily || parseError) clearSelection();
+                  }}
+                  placeholder={'PO No\tSO\t... ATAU Name\tLabel item\tQty\t12/1\t12/2\t...'}
+                  className="w-full rounded border border-light-outline-variant bg-light-surface px-3 py-2 font-mono-num text-xs text-light-on-surface focus:outline-none focus:border-brand-teal"
+                />
+              </label>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!pastedText.trim() || isParsing}
+                  onClick={handleParsePastedTable}
+                  className="px-3.5 py-2 rounded border border-brand-teal text-brand-teal hover:bg-brand-teal/10 font-label text-label-sm disabled:opacity-40"
+                >
+                  Periksa Data Tabel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <label className="border border-dashed border-light-outline-variant hover:border-brand-teal rounded-md p-6 flex flex-col items-center justify-center gap-2 text-center cursor-pointer transition-colors">
+              <span className="material-symbols-outlined text-[28px] text-brand-teal" aria-hidden="true">
+                upload_file
+              </span>
+              <span className="font-label text-label-lg text-light-on-surface">
+                {selectedFileName ||
+                  (sourceMode === 'python-json'
+                    ? 'Pilih file dashboard_bundle.json hasil Python ETL'
+                    : excelKind === 'tracking'
+                    ? 'Pilih file Label_Tracking_Report (.xlsx / .csv / .tsv)'
+                    : excelKind === 'daily'
+                    ? 'Pilih file PGD_Daily_Label_Printing_Report (.xlsx)'
+                    : 'Pilih file Printer_Material_Spare_Part_Label_Report (.xlsx)')}
+              </span>
+              <span className="font-body text-body-sm text-light-on-surface-variant">
+                {sourceMode === 'python-json'
+                  ? 'Berisi hasil penggabungan 3 file Excel, verifikasi CANCEL&RE-ROUTE, serta laporan validasi Python'
                   : excelKind === 'tracking'
-                  ? 'Pilih file Label_Tracking_Report (.xlsx / .csv)'
+                  ? 'Membaca sheet LPD ALL (atau sheet Tracking dengan kolom PO No) dan mengecualikan SO pada sheet CANCEL&RE-ROUTE'
                   : excelKind === 'daily'
-                  ? 'Pilih file PGD_Daily_Label_Printing_Report (.xlsx)'
-                  : 'Pilih file Printer_Material_Spare_Part_Label_Report (.xlsx)')}
-            </span>
-            <span className="font-body text-body-sm text-light-on-surface-variant">
-              {sourceMode === 'python-json'
-                ? 'Berisi hasil gabung 3 file Excel, pengecekan CANCEL&RE-ROUTE, serta laporan validasi Python'
-                : excelKind === 'tracking'
-                ? 'Membaca sheet LPD ALL & mengecualikan SO di CANCEL&RE-ROUTE'
-                : excelKind === 'daily'
-                ? 'Membaca sheet Summary Output Status (Output, Target, Reason Loss, Reason-Hour)'
-                : 'Membaca sheet Printer Inhouse & Material Stock'}
-            </span>
-            <input
-              type="file"
-              accept={sourceMode === 'python-json' ? '.json' : '.csv,.tsv,.xlsx,.xls'}
-              onChange={handleFileChange}
-              className="sr-only"
-            />
-          </label>
+                  ? 'Membaca sheet Summary Output Status (Output, Target, Reason Loss, Reason-Hour)'
+                  : 'Membaca sheet Printer Inhouse dan Material Stock'}
+              </span>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,.tsv,.json"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+          )}
 
           {sourceMode === 'python-json' && (
             <div className="bg-light-surface border border-light-outline-variant rounded p-3 text-xs flex flex-col gap-1">
@@ -1142,7 +1239,7 @@ export function DataUpdateView() {
               <div>
                 <span className="text-light-on-surface-variant block">Hari Output Terbaca</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
-                  {parsedDaily.dailyOutputs.length} hari (s/d {parsedDaily.latestDateLabel})
+                  {parsedDaily.dailyOutputs.length} hari (s.d. {parsedDaily.latestDateLabel})
                 </strong>
               </div>
               <div>
@@ -1212,13 +1309,13 @@ export function DataUpdateView() {
         </article>
 
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-          <h2 className="font-headline text-headline-md text-light-on-surface">Riwayat Upload</h2>
+          <h2 className="font-headline text-headline-md text-light-on-surface">Riwayat Unggahan</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
                   <th className="py-2 pr-3 font-medium">Nama File</th>
-                  <th className="py-2 px-3 font-medium">Waktu Upload</th>
+                  <th className="py-2 px-3 font-medium">Waktu Unggah</th>
                   <th className="py-2 px-3 text-right font-medium">Baris</th>
                   <th className="py-2 pl-3 font-medium">Status</th>
                 </tr>
@@ -1227,7 +1324,7 @@ export function DataUpdateView() {
                 {uploadHistory.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-light-on-surface-variant">
-                      Belum ada file yang di-upload.
+                      Belum ada file yang diunggah.
                     </td>
                   </tr>
                 ) : (
@@ -1247,6 +1344,8 @@ export function DataUpdateView() {
           </div>
         </article>
       </section>
+
+      <WorkCalendarPanel compact />
     </div>
   );
 }

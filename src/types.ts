@@ -43,6 +43,12 @@ export interface LabelBreakdownItem {
   assignedPicId?: string | null;
 }
 
+export interface HolidayEntry {
+  isoDate: string; // YYYY-MM-DD
+  label: string;
+  isCustom?: boolean;
+}
+
 export interface TrackingOrder {
   id: string;
   poNumber: string;
@@ -67,7 +73,9 @@ export interface TrackingOrder {
   assemblyDate?: string;
   rfidType?: 'RFID' | 'Non-RFID';
   deadlineLabelDate: string; // YYYY-MM-DD
-  daysDelta: number; // negative = lewat target, 0..7 = mepet
+  daysDelta: number; // Working days (Sen-Jum, non-holiday) or calendar days depending on projection
+  workingDaysDelta?: number; // Explicit 5-day workweek delta minus holidays
+  referenceDateIso?: string; // Reference date YYYY-MM-DD used when parsing
   urgency: OrderUrgency;
   csReady: 'Y' | 'N';
   isSpecialLabel: boolean;

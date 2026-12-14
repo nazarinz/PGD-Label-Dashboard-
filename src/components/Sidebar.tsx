@@ -106,9 +106,9 @@ export function Sidebar() {
           </button>
         </div>
 
-        {/* Patokan Tanggal Prioritas Switcher (PODD / LPD) */}
+        {/* Acuan Tanggal Prioritas Switcher (PODD / LPD) */}
         <div className={`${mobileMenuOpen ? 'block' : 'hidden'} lg:block pb-3 border-b border-light-outline-variant`}>
-          <PriorityBasisToggle fullWidth compact label="Patokan" />
+          <PriorityBasisToggle fullWidth compact label="Acuan" />
         </div>
 
         {/* Navigation Groups */}
@@ -161,7 +161,7 @@ export function Sidebar() {
             >
               {sheetConfig
                 ? hasUnsyncedSheetChanges
-                  ? 'Perlu simpan ke Sheets'
+                  ? 'Perlu disimpan ke Sheets'
                   : sheetConfig.spreadsheetTitle
                 : 'Belum terhubung'}
             </span>
@@ -169,7 +169,7 @@ export function Sidebar() {
           {sheetConfig && hasSheetsAccessToken ? (
             <button
               type="button"
-              onClick={() => requestSaveToSpreadsheet('Simpan data dashboard saat ini ke Google Sheets?')}
+              onClick={() => requestSaveToSpreadsheet('Apakah Anda ingin menyimpan data dashboard saat ini ke Google Sheets?')}
               className="px-2 py-1 rounded bg-light-surface-container-low hover:bg-light-surface-container text-brand-teal font-label text-[11px] font-semibold shrink-0"
             >
               Simpan
@@ -180,7 +180,7 @@ export function Sidebar() {
               onClick={() => handleSelect('data-update')}
               className="px-2 py-1 rounded bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface font-label text-[11px] font-semibold shrink-0"
             >
-              Atur
+              Kelola
             </button>
           )}
         </div>

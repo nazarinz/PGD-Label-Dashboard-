@@ -77,6 +77,13 @@ def _id_text(v):
     return re.sub(r"\.0+$", "", s) if re.match(r"^\d+\.0+$", s) else s
 
 
+def _format_po_10(v):
+    s = _id_text(v)
+    if re.fullmatch(r"\d{1,9}", s):
+        return s.zfill(10)
+    return s
+
+
 def _num(v):
     if _blank(v):
         return None
@@ -109,7 +116,7 @@ def _short_date_id(dt: pd.Timestamp) -> str:
     return f"{dt.day:02d} {months[dt.month - 1]}"
 
 
-def _parse_date(v):
+def _parse_date(v, fallback_year=None):
     """Strict date parser: returns pd.Timestamp (normalized) or None (rejects e.g. '11/24ok')."""
     if _blank(v):
         return None
@@ -141,6 +148,16 @@ def _parse_date(v):
                 return pd.Timestamp(year=y, month=m, day=d)
             except Exception:
                 return None
+    if fallback_year is not None:
+        m_short = re.match(r"^(\d{1,2})[/-](\d{1,2})$", raw)
+        if m_short:
+            first, second = int(m_short.group(1)), int(m_short.group(2))
+            m, d = (second, first) if (first > 12 and second <= 12) else (first, second)
+            if 1 <= m <= 12 and 1 <= d <= 31:
+                try:
+                    return pd.Timestamp(year=int(fallback_year), month=m, day=d)
+                except Exception:
+                    return None
     return None
 
 
@@ -151,6 +168,43 @@ def _find_sheet_name(xl: pd.ExcelFile, target_norm: str, allow_single_fallback: 
     if allow_single_fallback and len(xl.sheet_names) == 1:
         return xl.sheet_names[0]
     return None
+
+
+def _sheet_has_tracking_headers(raw: pd.DataFrame) -> bool:
+    for r in range(min(len(raw), 25)):
+        row_norm = [_norm(v) if not _blank(v) else "" for v in raw.iloc[r].tolist()]
+        if any(c in ("po no", "po number", "no po") for c in row_norm):
+            if any(
+                c in ("order quantity", "qty", "qty (prs)", "quantity", "order qty", "so", "new so fvb", "po delivery date", "podd", "lpd")
+                for c in row_norm
+            ):
+                return True
+    return False
+
+
+def _find_tracking_sheet(xl: pd.ExcelFile):
+    exact = _find_sheet_name(xl, "lpd all", allow_single_fallback=False)
+    if exact:
+        return exact
+    prioritized = [
+        *[
+            n for n in xl.sheet_names
+            if not any(tok in _norm(n) for tok in ("cancel", "summary output", "material stock", "printer inhouse"))
+        ],
+        *xl.sheet_names,
+    ]
+    seen = set()
+    for name in prioritized:
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            probe = pd.read_excel(xl, sheet_name=name, header=None, nrows=25, dtype=object)
+            if _sheet_has_tracking_headers(probe):
+                return name
+        except Exception:
+            continue
+    return xl.sheet_names[0] if len(xl.sheet_names) == 1 else None
 
 
 # ============================================================ 1. TRACKING
@@ -166,9 +220,11 @@ def classify_label_parity(item, cell):
     if not item_t or item_upper in ("NO NEED", "BLANK HT") or item_lower.startswith("no special"):
         return "N", None, None
 
-    # 2. Sel berisi tanggal (tipe tanggal Excel) -> D
+    # 2. Sel berisi tanggal (tipe tanggal Excel atau serial Excel 20000..90000) -> D
     if _is_date(cell) and not pd.isna(cell):
         return "D", pd.Timestamp(cell).normalize(), None
+    if isinstance(cell, (int, float)) and not isinstance(cell, bool) and not pd.isna(cell) and 20000 < float(cell) < 90000:
+        return "D", (pd.Timestamp("1899-12-30") + pd.Timedelta(days=float(cell))).normalize(), None
 
     t = _txt(cell) or ""
     tl = t.lower()
@@ -356,9 +412,9 @@ def _build_tracking_column_map(raw: pd.DataFrame):
 
 def parse_tracking(path, priority_date_field: str = "podd"):
     xl = pd.ExcelFile(path)
-    lpd_sheet = _find_sheet_name(xl, "lpd all", allow_single_fallback=True)
+    lpd_sheet = _find_tracking_sheet(xl)
     if not lpd_sheet:
-        raise ValueError('Sheet "LPD ALL" tidak ditemukan di file Tracking Report.')
+        raise ValueError('Sheet "LPD ALL" atau tabel Tracking Report dengan kolom PO No tidak ditemukan.')
 
     raw = pd.read_excel(xl, sheet_name=lpd_sheet, header=None, dtype=object)
     if len(raw) < 3:
@@ -367,8 +423,8 @@ def parse_tracking(path, priority_date_field: str = "podd"):
     data_start_row, cols, label_pairs = _build_tracking_column_map(raw)
     body = raw.iloc[data_start_row:].reset_index(drop=True)
 
-    # Keep only rows with valid PO No
-    po_series = body[cols["po_no"]].map(_id_text)
+    # Keep only rows with valid PO No (pad numeric PO < 10 digits with leading zeros)
+    po_series = body[cols["po_no"]].map(_format_po_10)
     valid_mask = po_series.ne("") & ~po_series.str.lower().isin(["po no", "po number", "total"])
     body = body[valid_mask].reset_index(drop=True)
 
@@ -378,6 +434,30 @@ def parse_tracking(path, priority_date_field: str = "podd"):
             return pd.Series([default] * len(body), index=body.index)
         s = body[idx]
         return s.map(mapper) if mapper else s
+
+    podd_s = col_series("podd", _parse_date)
+    lpd_s = col_series("lpd", _parse_date)
+    psdd_s = col_series("psdd", _parse_date)
+    plan_s = col_series("plan_date", _parse_date)
+    anchor_s = podd_s.fillna(lpd_s).fillna(psdd_s).fillna(plan_s)
+
+    def _short_date_with_anchor(col_key):
+        idx = cols.get(col_key, -1)
+        if idx is None or idx == -1:
+            return pd.Series([None] * len(body), index=body.index)
+        vals = body[idx].tolist()
+        anchors = anchor_s.tolist()
+        out = []
+        for val, anc in zip(vals, anchors):
+            full = _parse_date(val)
+            if full is not None or anc is None or pd.isna(anc):
+                out.append(full)
+                continue
+            cand = _parse_date(val, fallback_year=anc.year)
+            if cand is not None and anc.month <= 3 and cand.month >= 10:
+                cand = _parse_date(val, fallback_year=anc.year - 1)
+            out.append(cand)
+        return pd.Series(out, index=body.index)
 
     orders = pd.DataFrame({
         "po_no": col_series("po_no", _id_text, ""),
@@ -393,12 +473,12 @@ def parse_tracking(path, priority_date_field: str = "podd"):
         "si": col_series("si", lambda v: _id_text(v) or None),
         "qty": col_series("qty", lambda v: max(0, int(round(_num(v) or 0))), 0),
         "crd": col_series("crd", _parse_date),
-        "lpd": col_series("lpd", _parse_date),
-        "podd": col_series("podd", _parse_date),
-        "psdd": col_series("psdd", _parse_date),
-        "plan_date": col_series("plan_date", _parse_date),
-        "cutting": col_series("cutting", _parse_date),
-        "assembly": col_series("assembly", _parse_date),
+        "lpd": lpd_s,
+        "podd": podd_s,
+        "psdd": psdd_s,
+        "plan_date": plan_s,
+        "cutting": _short_date_with_anchor("cutting"),
+        "assembly": _short_date_with_anchor("assembly"),
         "segment": col_series("segment", _txt),
         "cs": col_series("cs", _txt),
         "vas_shas_order": col_series("vas_shas_order", _txt),
@@ -510,13 +590,171 @@ def _infer_printer_group(printer_name: str, is_rfid: bool = False, item_text: st
     return "ADTP"
 
 
+def _infer_matrix_label_item_group(label_item: str, section_hint: str = "") -> str:
+    txt = str(label_item or "").lower()
+    if any(tok in txt for tok in ("rfid", "hsd2erf", "samhtprf", "samhtsrf")):
+        return "RFID"
+    if section_hint == "PAXAR" or any(tok in txt for tok in ("atll", "atls", "paxar", "taffeta")):
+        return "Snap 500"
+    if (
+        any(tok in txt for tok in ("chandean", "chlcfw", "chlhsd2", "chtisrael", "chtkinft", "cvpricet", "hsd2e,", "hsd2kr", "satin"))
+        or re.search(r"\bhsd2\b", txt)
+    ):
+        return "Snap 700"
+    return "ADTP"
+
+
+def _parse_daily_matrix_df(raw: pd.DataFrame, reference_year: int = None):
+    yr = reference_year or datetime.datetime.now().year
+    hdr_idx = -1
+    name_col = item_col = qty_col = -1
+    date_cols = []
+    for r in range(min(len(raw), 15)):
+        vals = [_norm(v) if not _blank(v) else "" for v in raw.iloc[r].tolist()]
+        nc = next((i for i, v in enumerate(vals) if v in ("name", "pic", "operator")), -1)
+        ic = next((i for i, v in enumerate(vals) if v in ("label item", "label")), -1)
+        qc = next((i for i, v in enumerate(vals) if v in ("qty", "metric", "remark")), -1)
+        if nc == -1 or ic == -1 or qc == -1:
+            continue
+        dcs = []
+        for c_idx, cell in enumerate(raw.iloc[r].tolist()):
+            if c_idx in (nc, ic, qc):
+                continue
+            dt = _parse_date(cell, fallback_year=yr)
+            if dt is not None:
+                dcs.append((c_idx, dt))
+        if dcs:
+            hdr_idx, name_col, item_col, qty_col, date_cols = r, nc, ic, qc, dcs
+            break
+
+    if hdr_idx == -1:
+        return None
+
+    records_by_key = {}
+    curr_name = ""
+    curr_item = ""
+    curr_section = ""
+    last_group_by_pic = {}
+
+    for r in range(hdr_idx + 1, len(raw)):
+        row = raw.iloc[r].tolist()
+        raw_name = _txt(row[name_col]) or ""
+        raw_item = _txt(row[item_col]) or ""
+        metric = (_txt(row[qty_col]) or "").lower()
+
+        if "monthly total qty" in raw_item.lower() or "monthly total qty" in raw_name.lower():
+            break
+        if "shipping mark" in raw_name.lower() and "packing plan" in raw_name.lower():
+            curr_name = ""
+            curr_item = ""
+            continue
+        if raw_name:
+            curr_name = raw_name
+            curr_item = ""
+        if raw_item:
+            curr_item = raw_item
+            up = raw_item.upper()
+            if up == "PAXAR":
+                curr_section = "PAXAR"
+            elif up == "AVERYIPPS":
+                curr_section = "AVERYIPPS"
+            elif "SHIPPING MARK" in up:
+                curr_section = "SHIPPING"
+
+        if not curr_name or not metric:
+            continue
+        if any(
+            tok in metric
+            for tok in ("ila send", "total printing", "released to production", "stock qty", "po qty (po)")
+        ) or curr_item.lower() == "packing plan":
+            continue
+
+        is_printed = metric.startswith("printed qty")
+        is_reason = metric == "reason" or metric.startswith("reason")
+        if not (is_printed or is_reason):
+            continue
+
+        grp = (
+            _infer_matrix_label_item_group(curr_item, curr_section)
+            if is_printed
+            else last_group_by_pic.get(curr_name.lower(), _infer_matrix_label_item_group(curr_item, curr_section))
+        )
+        if is_printed:
+            last_group_by_pic[curr_name.lower()] = grp
+
+        for c_idx, dt in date_cols:
+            cell = row[c_idx]
+            dt_iso = dt.strftime("%Y-%m-%d")
+            upsert_key = f"{dt_iso}|{grp}|{curr_name.lower()}"
+            if is_printed:
+                val = _num(cell)
+                if val is None or val <= 0:
+                    continue
+                rec = records_by_key.setdefault(
+                    upsert_key,
+                    {
+                        "date": dt,
+                        "printer": f"{curr_section or 'AVERYIPPS'} ({curr_name})",
+                        "printer_group": grp,
+                        "pic": curr_name,
+                        "work_hours": None,
+                        "overtime_hours": None,
+                        "output": 0,
+                        "target": None,
+                        "reason_loss": None,
+                        "downtime_min": None,
+                        "output_key": upsert_key,
+                    },
+                )
+                rec["output"] = (rec["output"] or 0) + int(round(val))
+            elif is_reason:
+                txt = _txt(cell)
+                if not txt:
+                    continue
+                rec = records_by_key.setdefault(
+                    upsert_key,
+                    {
+                        "date": dt,
+                        "printer": f"{curr_section or 'AVERYIPPS'} ({curr_name})",
+                        "printer_group": grp,
+                        "pic": curr_name,
+                        "work_hours": None,
+                        "overtime_hours": None,
+                        "output": None,
+                        "target": None,
+                        "reason_loss": None,
+                        "downtime_min": None,
+                        "output_key": upsert_key,
+                    },
+                )
+                rec["reason_loss"] = f"{rec['reason_loss']}; {txt}" if rec["reason_loss"] else txt
+
+    for rec in records_by_key.values():
+        if rec["printer_group"] == "Snap 500" and rec["output"] is not None:
+            rec["output"] = int(round(rec["output"] / 2))
+
+    rows_list = [r for r in records_by_key.values() if (r["output"] or 0) > 0]
+    out = pd.DataFrame(rows_list)
+    if len(out):
+        out["output"] = out["output"].fillna(0).astype(int)
+        out["target"] = out["target"].fillna(0).astype(int)
+        out["gain_loss"] = out["output"] - out["target"]
+        out = out.sort_values(["date", "printer", "pic"]).reset_index(drop=True)
+    return out
+
+
 def parse_daily_output(path):
     xl = pd.ExcelFile(path)
     sheet_name = _find_sheet_name(xl, "summary output status")
     if not sheet_name:
         sheet_name = next((n for n in xl.sheet_names if "summary output status" in _norm(n)), None)
     if not sheet_name:
-        raise ValueError('Sheet "Summary Output Status" tidak ditemukan.')
+        for cand in xl.sheet_names:
+            raw_df = pd.read_excel(xl, sheet_name=cand, header=None, dtype=object)
+            matrix_out = _parse_daily_matrix_df(raw_df)
+            if matrix_out is not None:
+                return matrix_out, []
+        raise ValueError('Sheet "Summary Output Status" atau tabel Daily Output tidak ditemukan.')
 
     s = pd.read_excel(xl, sheet_name=sheet_name, dtype=object)
     col_lookup = {_norm(c): c for c in s.columns}

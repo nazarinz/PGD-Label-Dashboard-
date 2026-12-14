@@ -152,7 +152,7 @@ function isBusyLabel(busy: boolean, isCreate: boolean, isSave: boolean): string 
     if (isSave) return 'Menyimpan ke Spreadsheet...';
     return 'Memuat dari Spreadsheet...';
   }
-  if (isCreate) return 'Ya, Buat Spreadsheet';
-  if (isSave) return 'Ya, Simpan ke Spreadsheet';
-  return 'Ya, Muat Data';
+  if (isCreate) return 'Konfirmasi & Buat Spreadsheet';
+  if (isSave) return 'Konfirmasi & Simpan';
+  return 'Konfirmasi & Muat Data';
 }

@@ -1,6 +1,7 @@
 import {
   DailyOutputRecord,
   DashboardBaselineAdjustments,
+  HolidayEntry,
   LabelBreakdownItem,
   MaterialStock,
   OrderStatus,
@@ -12,6 +13,7 @@ import {
   TrackingOrder,
   UploadHistoryItem,
 } from '../types';
+import { formatPoNumber10Digits } from '../utils/trackingParser';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 const SHEET_CONFIG_STORAGE_KEY = 'label_print_control_sheet_config_v1';
@@ -34,10 +36,18 @@ export interface SheetConfig {
   lastSyncedAt?: string;
 }
 
+export interface SheetTabMeta {
+  sheetId: number;
+  title: string;
+  rowCount: number;
+  columnCount: number;
+}
+
 export interface SpreadsheetMetadata {
   spreadsheetId: string;
   title: string;
   sheetTitles: string[];
+  sheets?: SheetTabMeta[];
 }
 
 export interface RemoteDashboardState {
@@ -49,6 +59,7 @@ export interface RemoteDashboardState {
   uploadHistory: UploadHistoryItem[];
   adjustments: DashboardBaselineAdjustments;
   priorityDateBasis?: PriorityDateBasis;
+  holidays?: HolidayEntry[];
 }
 
 export class SheetsApiError extends Error {
@@ -129,20 +140,34 @@ export async function fetchSpreadsheetMetadata(
 ): Promise<SpreadsheetMetadata> {
   const url = `${SHEETS_API_BASE}/${encodeURIComponent(
     spreadsheetId
-  )}?fields=spreadsheetId,properties.title,sheets.properties(sheetId,title)`;
+  )}?fields=spreadsheetId,properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`;
 
   const data = await sheetsFetch<{
     spreadsheetId: string;
     properties?: { title?: string };
-    sheets?: Array<{ properties?: { title?: string } }>;
+    sheets?: Array<{
+      properties?: {
+        sheetId?: number;
+        title?: string;
+        gridProperties?: { rowCount?: number; columnCount?: number };
+      };
+    }>;
   }>(url, accessToken);
+
+  const sheetsMeta: SheetTabMeta[] = (data.sheets ?? [])
+    .filter((s) => Boolean(s.properties?.title))
+    .map((s) => ({
+      sheetId: s.properties?.sheetId ?? 0,
+      title: String(s.properties?.title),
+      rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
+      columnCount: s.properties?.gridProperties?.columnCount ?? 26,
+    }));
 
   return {
     spreadsheetId: data.spreadsheetId,
     title: data.properties?.title || 'Google Sheets',
-    sheetTitles: (data.sheets ?? [])
-      .map((s) => s.properties?.title)
-      .filter((t): t is string => Boolean(t)),
+    sheetTitles: sheetsMeta.map((s) => s.title),
+    sheets: sheetsMeta,
   };
 }
 
@@ -153,45 +178,89 @@ export async function createLabelControlSpreadsheet(
   const data = await sheetsFetch<{
     spreadsheetId: string;
     properties?: { title?: string };
-    sheets?: Array<{ properties?: { title?: string } }>;
+    sheets?: Array<{
+      properties?: {
+        sheetId?: number;
+        title?: string;
+        gridProperties?: { rowCount?: number; columnCount?: number };
+      };
+    }>;
   }>(SHEETS_API_BASE, accessToken, {
     method: 'POST',
     body: JSON.stringify({
       properties: { title },
       sheets: REQUIRED_SHEET_TABS.map((tabTitle) => ({
-        properties: { title: tabTitle },
+        properties: {
+          title: tabTitle,
+          gridProperties: { rowCount: 1000, columnCount: 32 },
+        },
       })),
     }),
   });
 
+  const sheetsMeta: SheetTabMeta[] = (data.sheets ?? [])
+    .filter((s) => Boolean(s.properties?.title))
+    .map((s) => ({
+      sheetId: s.properties?.sheetId ?? 0,
+      title: String(s.properties?.title),
+      rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
+      columnCount: s.properties?.gridProperties?.columnCount ?? 32,
+    }));
+
   return {
     spreadsheetId: data.spreadsheetId,
     title: data.properties?.title || title,
-    sheetTitles: (data.sheets ?? [])
-      .map((s) => s.properties?.title)
-      .filter((t): t is string => Boolean(t)),
+    sheetTitles: sheetsMeta.map((s) => s.title),
+    sheets: sheetsMeta,
   };
 }
 
-async function ensureRequiredTabs(
+async function ensureTabsAndGridCapacity(
   spreadsheetId: string,
-  existingTitles: string[],
+  existingSheets: SheetTabMeta[],
+  requiredRowsByTab: Partial<Record<RequiredSheetTab, number>>,
   accessToken: string
 ): Promise<void> {
-  const existingSet = new Set(existingTitles);
-  const missing = REQUIRED_SHEET_TABS.filter((tab) => !existingSet.has(tab));
-  if (missing.length === 0) return;
+  const byTitle = new Map(existingSheets.map((s) => [s.title, s]));
+  const requests: Array<Record<string, unknown>> = [];
+  const MIN_COLS = 32;
+
+  for (const tab of REQUIRED_SHEET_TABS) {
+    const minRows = Math.max(1000, requiredRowsByTab[tab] ?? 1000);
+    const existing = byTitle.get(tab);
+    if (!existing) {
+      requests.push({
+        addSheet: {
+          properties: {
+            title: tab,
+            gridProperties: { rowCount: minRows, columnCount: MIN_COLS },
+          },
+        },
+      });
+    } else if (existing.rowCount < minRows || existing.columnCount < MIN_COLS) {
+      requests.push({
+        updateSheetProperties: {
+          properties: {
+            sheetId: existing.sheetId,
+            gridProperties: {
+              rowCount: Math.max(existing.rowCount, minRows),
+              columnCount: Math.max(existing.columnCount, MIN_COLS),
+            },
+          },
+          fields: 'gridProperties(rowCount,columnCount)',
+        },
+      });
+    }
+  }
+
+  if (requests.length === 0) return;
 
   await sheetsFetch(
     `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
     accessToken,
     {
       method: 'POST',
-      body: JSON.stringify({
-        requests: missing.map((tabTitle) => ({
-          addSheet: { properties: { title: tabTitle } },
-        })),
-      }),
+      body: JSON.stringify({ requests }),
     }
   );
 }
@@ -225,6 +294,10 @@ const ORDER_HEADERS = [
   'status',
   'notes',
   'labelBreakdownJson',
+  'gpsCustNo',
+  'siCode',
+  'rawPoddDate',
+  'referenceDateIso',
 ] as const;
 
 const PRINTER_GROUP_HEADERS = [
@@ -326,7 +399,7 @@ function rowsToObjects(values: unknown[][] | undefined): Array<Record<string, st
 function orderToRow(o: TrackingOrder): Array<string | number | boolean> {
   return [
     o.id,
-    o.poNumber,
+    formatPoNumber10Digits(o.poNumber) || o.poNumber,
     o.soNumber,
     o.line ?? '',
     o.modelName ?? '',
@@ -353,6 +426,10 @@ function orderToRow(o: TrackingOrder): Array<string | number | boolean> {
     o.status,
     o.notes ?? '',
     JSON.stringify(o.labelBreakdown ?? []),
+    o.gpsCustNo ?? '',
+    o.siCode ?? '',
+    o.rawPoddDate ?? o.poddDate,
+    o.referenceDateIso ?? '',
   ];
 }
 
@@ -361,18 +438,22 @@ function rowToOrder(r: Record<string, string>): TrackingOrder | null {
   const breakdown = safeJsonParse<LabelBreakdownItem[]>(r.labelBreakdownJson, []);
   return {
     id: r.id,
-    poNumber: r.poNumber,
+    poNumber: formatPoNumber10Digits(r.poNumber) || r.poNumber,
     soNumber: r.soNumber,
     line: r.line || undefined,
     modelName: r.modelName || undefined,
     articleNo: r.articleNo || undefined,
     buyer: r.buyer,
+    gpsCustNo: r.gpsCustNo || undefined,
+    siCode: r.siCode || undefined,
     styleCode: r.styleCode,
     labelType: r.labelType,
     printerGroup: (r.printerGroup || 'ADTP') as PrinterGroupId,
     qtyPrs: parseNum(r.qtyPrs, 0),
     printedPrs: parseNum(r.printedPrs, 0),
     poddDate: r.poddDate,
+    rawPoddDate: r.rawPoddDate || r.poddDate,
+    referenceDateIso: r.referenceDateIso || undefined,
     lpdDate: r.lpdDate || undefined,
     psddDate: r.psddDate || undefined,
     cuttingDate: r.cuttingDate || undefined,
@@ -407,7 +488,7 @@ export async function loadStateFromSpreadsheet(
   }
 
   const rangesQuery = presentTabs
-    .map((tab) => `ranges=${encodeURIComponent(`'${tab}'!A1:AC`)}`)
+    .map((tab) => `ranges=${encodeURIComponent(`'${tab}'`)}`)
     .join('&');
 
   const batchRes = await sheetsFetch<{
@@ -525,6 +606,13 @@ export async function loadStateFromSpreadsheet(
     if (basisRaw === 'lpd' || basisRaw === 'podd') {
       result.priorityDateBasis = basisRaw;
     }
+    const holidaysRaw = kv.get('holidaysJson');
+    if (holidaysRaw) {
+      const parsedHolidays = safeJsonParse<HolidayEntry[] | null>(holidaysRaw, null);
+      if (Array.isArray(parsedHolidays)) {
+        result.holidays = parsedHolidays;
+      }
+    }
   }
 
   return {
@@ -539,7 +627,22 @@ export async function saveStateToSpreadsheet(
   accessToken: string
 ): Promise<{ metadata: SpreadsheetMetadata; syncedAt: string }> {
   const metadata = await fetchSpreadsheetMetadata(spreadsheetId, accessToken);
-  await ensureRequiredTabs(spreadsheetId, metadata.sheetTitles, accessToken);
+  const orderRows = state.orders.map(orderToRow);
+
+  await ensureTabsAndGridCapacity(
+    spreadsheetId,
+    metadata.sheets ?? [],
+    {
+      Orders: orderRows.length + 50,
+      PrinterGroups: state.printerGroups.length + 20,
+      DailyOutputs: state.dailyOutputs.length + 20,
+      MaterialStocks: state.materials.length + 20,
+      PicOperators: state.pics.length + 20,
+      UploadHistory: state.uploadHistory.length + 50,
+      Settings: 50,
+    },
+    accessToken
+  );
 
   // Clear all 7 managed tabs so stale rows are completely removed
   await sheetsFetch(
@@ -548,13 +651,12 @@ export async function saveStateToSpreadsheet(
     {
       method: 'POST',
       body: JSON.stringify({
-        ranges: REQUIRED_SHEET_TABS.map((tab) => `'${tab}'!A:AC`),
+        ranges: REQUIRED_SHEET_TABS.map((tab) => `'${tab}'`),
       }),
     }
   );
 
   const syncedAt = new Date().toISOString();
-  const orderRows = state.orders.map(orderToRow);
   const CHUNK_SIZE = 2000;
   const firstOrderChunk = orderRows.slice(0, CHUNK_SIZE);
 
@@ -655,6 +757,8 @@ export async function saveStateToSpreadsheet(
         [...SETTINGS_HEADERS],
         ['adjustments', JSON.stringify(state.adjustments)],
         ['priorityDateBasis', state.priorityDateBasis ?? state.adjustments.priorityDateBasis ?? 'podd'],
+        ['holidaysJson', JSON.stringify(state.holidays ?? [])],
+        ['workingDaysPerWeek', 5],
         ['updatedAt', syncedAt],
       ],
     },

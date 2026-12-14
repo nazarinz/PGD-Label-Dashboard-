@@ -2,8 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { DAILY_CAPACITY_TARGET_PRS, useControlSystem } from '../../context/ControlSystemContext';
 import { formatIndonesianNumber } from '../../data/initialData';
 import { DailyOutputRecord, PrinterGroupId } from '../../types';
-
-const DAY_NAMES = ['Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min', 'Sen'];
+import {
+  formatIndonesianDateShort,
+  getIndonesianDayShortName,
+  isWorkDay,
+} from '../../utils/workCalendar';
 
 const COMMON_LOSS_PRESETS = [
   'Internet Issue / PCMate Issue',
@@ -254,7 +257,15 @@ function VerticalComparisonChart({
 }
 
 export function EvaluasiPerformaView() {
-  const { dailyOutputs, pics, printerGroups, updateDailyLossReason, setActiveSection } = useControlSystem();
+  const {
+    dailyOutputs,
+    pics,
+    printerGroups,
+    holidayIsoSet,
+    workingDaysPerWeek,
+    updateDailyLossReason,
+    setActiveSection,
+  } = useControlSystem();
 
   const [displayMode, setDisplayMode] = useState<'both' | 'chart' | 'table'>('both');
   const [sectionTab, setSectionTab] = useState<'semua' | 'printer' | 'pic'>('semua');
@@ -267,13 +278,35 @@ export function EvaluasiPerformaView() {
   const [editingPicId, setEditingPicId] = useState<string | null>(null);
   const [reasonDraft, setReasonDraft] = useState<string>('');
 
-  const currWeek = useMemo(() => dailyOutputs.slice(-7), [dailyOutputs]);
+  const { standardWorkdays, nonWorkdays } = useMemo(() => {
+    const workdays: DailyOutputRecord[] = [];
+    const nonWork: DailyOutputRecord[] = [];
+    for (const rec of dailyOutputs) {
+      if (isWorkDay(rec.isoDate, holidayIsoSet)) {
+        workdays.push(rec);
+      } else {
+        nonWork.push(rec);
+      }
+    }
+    return {
+      standardWorkdays: workdays.length > 0 ? workdays : dailyOutputs,
+      nonWorkdays: workdays.length > 0 ? nonWork : [],
+    };
+  }, [dailyOutputs, holidayIsoSet]);
+
+  const currWeek = useMemo(
+    () => standardWorkdays.slice(-workingDaysPerWeek),
+    [standardWorkdays, workingDaysPerWeek]
+  );
   const prevWeek = useMemo(
     () =>
-      dailyOutputs.length > 7
-        ? dailyOutputs.slice(Math.max(0, dailyOutputs.length - 14), dailyOutputs.length - 7)
+      standardWorkdays.length > workingDaysPerWeek
+        ? standardWorkdays.slice(
+            Math.max(0, standardWorkdays.length - workingDaysPerWeek * 2),
+            standardWorkdays.length - workingDaysPerWeek
+          )
         : [],
-    [dailyOutputs]
+    [standardWorkdays, workingDaysPerWeek]
   );
 
   const currRangeLabel =
@@ -353,7 +386,7 @@ export function EvaluasiPerformaView() {
 
       return {
         dayIndex: i,
-        dayName: DAY_NAMES[i] ?? `H${i + 1}`,
+        dayName: getIndonesianDayShortName(curr.isoDate),
         currentDate: curr.dateLabel,
         prevDate: prev?.dateLabel ?? '-',
         isoDate: curr.isoDate,
@@ -417,7 +450,7 @@ export function EvaluasiPerformaView() {
         <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center flex flex-col items-center gap-3">
           <h2 className="font-headline text-headline-md text-light-on-surface">Belum ada data output harian</h2>
           <p className="font-body text-body-sm text-light-on-surface-variant max-w-md">
-            Upload laporan Daily Output atau file JSON hasil Python ETL di menu Update Data untuk melihat evaluasi performa per grup printer dan PIC.
+            Silakan unggah laporan Daily Output atau file JSON hasil Python ETL pada menu Update Data untuk melihat evaluasi performa per grup printer dan PIC.
           </p>
           <button
             type="button"
@@ -570,8 +603,19 @@ export function EvaluasiPerformaView() {
               Tren Output Harian: Minggu Ini vs Minggu Lalu
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Output harian dalam prs (Sel–Sen). Klik batang grafik untuk detail dan catatan loss.
+              Output harian dalam prs (basis {workingDaysPerWeek} hari kerja/minggu · Sen–Jum, dikecualikan akhir pekan &amp; tanggal merah). Klik batang grafik untuk detail dan catatan loss.
             </p>
+            {nonWorkdays.length > 0 && (
+              <p className="font-mono-num text-[11px] text-light-on-surface-variant mt-1">
+                Output lembur akhir pekan / tanggal merah (dikecualikan dari rata-rata hari kerja):{' '}
+                {nonWorkdays
+                  .map(
+                    (nw) =>
+                      `${formatIndonesianDateShort(nw.isoDate)} (${getIndonesianDayShortName(nw.isoDate)}: ${formatIndonesianNumber(nw.outputPrs)} prs)`
+                  )
+                  .join(' · ')}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -651,7 +695,7 @@ export function EvaluasiPerformaView() {
                 <span className="text-status-warning font-medium">Tanda ! = ada catatan loss</span>
               </div>
               <span className="text-light-on-surface tabular-nums">
-                Total 7 hari:{' '}
+                Total {currWeek.length} hari kerja:{' '}
                 <strong className="text-brand-teal">
                   {formatIndonesianNumber(heroPoints.reduce((a, p) => a + p.currentVal, 0))}
                 </strong>{' '}
@@ -913,7 +957,7 @@ export function EvaluasiPerformaView() {
                   const reason = getGroupLossReason(curr, grp.id);
                   return {
                     dayIndex: idx,
-                    dayName: DAY_NAMES[idx],
+                    dayName: getIndonesianDayShortName(curr.isoDate),
                     currentDate: curr.dateLabel,
                     prevDate: prev?.dateLabel ?? '-',
                     isoDate: curr.isoDate,
@@ -999,10 +1043,10 @@ export function EvaluasiPerformaView() {
                       <th className="py-2 px-2">Baris</th>
                       {currWeek.map((curr, idx) => (
                         <th key={curr.isoDate} className="py-2 px-2 text-right whitespace-nowrap">
-                          {DAY_NAMES[idx]} {curr.dateLabel.slice(0, 2)}/{prevWeek[idx]?.dateLabel.slice(0, 2)}
+                          {getIndonesianDayShortName(curr.isoDate)} {curr.dateLabel.slice(0, 2)}/{prevWeek[idx]?.dateLabel.slice(0, 2) ?? '-'}
                         </th>
                       ))}
-                      <th className="py-2 pl-3 text-right whitespace-nowrap">Total 7 Hr</th>
+                      <th className="py-2 pl-3 text-right whitespace-nowrap">Total {currWeek.length} Hr Kerja</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-light-outline-variant/60 tabular-nums">
@@ -1123,7 +1167,7 @@ export function EvaluasiPerformaView() {
                   const reason = getPicLossReason(curr, pic.id);
                   return {
                     dayIndex: idx,
-                    dayName: DAY_NAMES[idx] ?? `H${idx + 1}`,
+                    dayName: getIndonesianDayShortName(curr.isoDate),
                     currentDate: curr.dateLabel,
                     prevDate: prev?.dateLabel ?? '-',
                     isoDate: curr.isoDate,
@@ -1226,10 +1270,10 @@ export function EvaluasiPerformaView() {
                       <th className="py-2 px-2">Baris</th>
                       {currWeek.map((curr, idx) => (
                         <th key={curr.isoDate} className="py-2 px-2 text-right whitespace-nowrap">
-                          {DAY_NAMES[idx]} {curr.dateLabel.slice(0, 2)}/{prevWeek[idx]?.dateLabel.slice(0, 2)}
+                          {getIndonesianDayShortName(curr.isoDate)} {curr.dateLabel.slice(0, 2)}/{prevWeek[idx]?.dateLabel.slice(0, 2) ?? '-'}
                         </th>
                       ))}
-                      <th className="py-2 px-2 text-right whitespace-nowrap">Total 7 Hr</th>
+                      <th className="py-2 px-2 text-right whitespace-nowrap">Total {currWeek.length} Hr Kerja</th>
                       <th className="py-2 pl-2 text-right">Efisiensi</th>
                     </tr>
                   </thead>

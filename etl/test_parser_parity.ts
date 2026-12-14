@@ -3,14 +3,22 @@ import {
   addWorkingDays,
   classifyLabelCellParity,
   cleanIdText,
+  detectTableTextKind,
   formatExcelDateUtcShifted,
+  formatPoNumber10Digits,
   mapCategoryToPrinterGroup,
   parseDailyOutputBuffer,
+  parseDailyOutputText,
   parsePrinterMaterialBuffer,
   parseTrackingBuffer,
   projectOrderForPriorityBasis,
   schedulePendingQueue,
 } from '../src/utils/trackingParser';
+import {
+  countWorkingDaysDiff,
+  DEFAULT_INDONESIAN_HOLIDAYS,
+  estimateClearanceCalendarDate,
+} from '../src/utils/workCalendar';
 import { formatBuyerDisplay } from '../src/utils/buyerFormat';
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -404,6 +412,139 @@ assert(
   `Missing column error must name "Order Quantity", got: ${caughtMissingCol}`
 );
 
+// =========================================================
+// 7. Excel Serial Date, Multi-Sheet Fallback & Production TSV Structure
+// =========================================================
+assertEq(classifyLabelCellParity('ATLL', 46328).code, 'D', 'excel serial number treated as Printed (D)');
+assertEq(classifyLabelCellParity('ATLL', 46328).dateDisplay, '11/2/2026', 'excel serial 46328 -> 11/2/2026');
+
+const userTsv = [
+  'PO No\tSO\tCustomer PO item\tLine\tMarket Order No\tCRD\tModel Name\tGender\tArticle No\tArticle SAP\tOrder size Range\tSeason\tLead Time\tCategory\tVAS ShipTo\tCustomer No\tCustomer Name\tShip-to name\tOrder Quantity\tLPD\tPO Delivery Date\tPSDD\tPlan Date\tReceive Date\tPacking Type\tSegment\tOrder Type\tStyle Code\tCutting\tAssembly Date\tSize label\t\tShoebox label\t\tHangtag Standard\t\t"Hangtag RFID\nSpecial label inhouse print"\t\tShipping mark\t"Packing Plan\nInfor"\tSpecial label inhouse print\t\tSpecial label order to supplier\t\t\tVAS Maintain  Date\tPacking Plan SAP\tOrder Label By ILA \tLabel Status\tL&P Manual\t\t\tRemark 1\tRemark 2\tLevel Audit\tVAS SHAS Order\tVAS SHAS Ready\tSHAS cut-off Date\tActual SHAS cut-off in ILA\tBTP Ticket\tBTP create date\tConfirm L&P\t\t\tWHITE BASE/A0QM CORE BLACK S6 WORD COLOR MIGRATION HT 40033698\tWHITE BASE/A0QM CORE BLACK S6 WORD LEATHER CARE HT 40035634\tadidas ANTI WASHING HANGTAG 40068089\tUpdate S4P\tRun VAS Date\tRemark RFID\tProduct Hierarchy\tOld Customer\tOld SI\tOld Ship to SAP\tOrder in ILA Size label\tOrder in ILA Special label',
+  '\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tLabel item\tPrint date\tLabel item\t"Print date / \nReceive date"\tHangtag Standard\tPrint date\tLabel item\tPrint date\t\t\tLabel item\tPrint date\tSpecial label order to supplier\tReceived date\tLabel Order by MM\t\t\t\t\tGPS Cust No/Plan Code/Sold To S4 (Dedicated PO)\tSI\tCS\t\t\t\t\t\t\t\t\t\tDate\tMarketing\tQC/Prod\tML170002624\tML170002625\tML170002713\t\t\t\t\t\t\t\t\t',
+  '0902866632\t10114210\t1\tC7-1\t307702085\t12/7/2026\tECLYPTIX 2000 EL C\tC\tKI3933\tFG0100000021230\tUK_10K~13-K,1~2-\tFW26\t60\tSPORTSWEAR\t104300\t516333\tGermany\tEUROPEAN CR CDC\t315\t11/30/2026\t12/7/2026\t12/7/2026\t11/30/2026\t4/24/2026\t10 SOLID 單裝\tFLT\tStandard Order\tOQM32\t11/13\t11/25\tATLL\t11/2/2026\tABSBOXCP\t9/7/2026\tNO NEED\t\tHSD2ERF\t11/20/2026\tNO NEED\t10/13/2026\t\t\t\t\tWiE Insert HT, Sticker (PPWR)\t10/19/2026\t10/12/2026\t8/28/2026\tOK\t516333\t516333\t\t\t\t\tNo\t1/0\t10/31\t\t\t\t\t\t\t\t\t\t\t\tRFID\tA0060B0400C0002550\t\t\t\t10/22/2026\t5/8/2026',
+  '0902868461\t10114240\t1\tC6-2\t307668712\t12/7/2026\tSAMBAE W\tW\tJI1350\tFG0100000011092\tUK_3~9-\tFW24\t90\tORIGINALS\t104303\t516342\tGermany\tADIDAS INTL TRADING AG, GERMANY\t241\t12/15/2026\t1/8/2027\t12/7/2026\t11/30/2026\t4/24/2026\t10 SOLID 單裝\tFLT\tStandard Order\tNJH34\t12/09\t12/17\tATLL\t10/28/2026\tABSBOX\tNot ready\tNO NEED\t\tHSD2ERF\t12/7/2026\tNO NEED\t10/13/2026\t\t\t\t\tWiE Insert HT, Sticker (PPWR)\t10/21/2026\t10/12/2026\t\tNot ready\t516342\t516342\t\t\t\t\tNo\t1/0\t10/31\t\t\t\t\t\t\t\t\t\tV\t\tRFID\tA0060B0260C0000290\t\t\t\t10/23/2026\t5/8/2026',
+  '0902868492\t10114242\t1\tC6-1\t307668713\t12/31/2026\tSAMBAE W\tW\tJI1350\tFG0100000011092\tUK_3~9-\tFW24\t90\tORIGINALS\t104303\t516342\tGermany\tADIDAS INTL TRADING AG, GERMANY\t131\t12/15/2026\t1/8/2027\t12/31/2026\t12/15/2026\t4/24/2026\t10 SOLID 單裝\tFLT\tStandard Order\tNJH34\t12/10\t12/17\tATLL\t12/7/2026\tABSBOX\tNot ready\tNO NEED\t\tHSD2ERF\t12/8/2026\tNO NEED\t11/11/2026\t\t\t\t\tWiE Insert HT, Sticker (PPWR)\t11/19/2026\t11/4/2026\t\tNot ready\t516342\t516342\t\t\t\t\tNo\t1/0\t11/15\t\t\t\t\t\t\t\t\t\tV\t\tRFID\tA0060B0260C0000290\t\t\t\t11/13/2026\t5/8/2026',
+].join('\n');
+
+const userTsvRes = parseTrackingBuffer(new TextEncoder().encode(userTsv), {
+  referenceDateIso: '2026-12-01',
+});
+assertEq(userTsvRes.summary.lines, 3, 'userTsv lines');
+assertEq(userTsvRes.summary.qtyTotal, 687, 'userTsv qtyTotal');
+assertEq(userTsvRes.orders[0].poNumber, '0902866632', 'userTsv preserves leading zero PO');
+assertEq(userTsvRes.orders[0].cuttingDate, '2026-11-13', 'userTsv short cutting date uses PODD year');
+assertEq(userTsvRes.orders[1].cuttingDate, '2026-12-09', 'userTsv Dec cutting w/ Jan 2027 PODD wraps to 2026');
+assertEq(userTsvRes.orders[0].status, 'Selesai', 'userTsv row 0 all printed -> Selesai');
+assertEq(userTsvRes.summary.pendingByGroup.P.ADTP, 372, 'userTsv Shoebox Not ready qty (241+131=372)');
+assertEq(userTsvRes.orders[0].gpsCustNo, '516333', 'userTsv GPS Cust No parsed');
+
+// Multi-sheet XLSX where sheet is named "Tracking Data" instead of "LPD ALL"
+const nonStandardWb = XLSX.utils.book_new();
+const rawAoaWb = XLSX.read(userTsv, { type: 'string', raw: true });
+const rawAoa = XLSX.utils.sheet_to_json<unknown[]>(rawAoaWb.Sheets[rawAoaWb.SheetNames[0]], { header: 1, defval: '', raw: true });
+XLSX.utils.book_append_sheet(nonStandardWb, XLSX.utils.aoa_to_sheet([['Summary'], ['Notes']]), 'Overview');
+XLSX.utils.book_append_sheet(nonStandardWb, XLSX.utils.aoa_to_sheet(rawAoa), 'Tracking Data');
+const nonStandardRes = parseTrackingBuffer(wbToArrayBuffer(nonStandardWb), {
+  referenceDateIso: '2026-12-01',
+});
+assertEq(nonStandardRes.summary.sheetName, 'Tracking Data', 'auto-detects Tracking Data sheet in multi-sheet workbook');
+assertEq(nonStandardRes.summary.lines, 3, 'non-standard sheet lines match');
+
+// =========================================================
+// 8. Matrix Daily Output Format (Name | Label item | Qty | 12/1..)
+// =========================================================
+const dailyMatrixTsv = [
+  'Name\tLabel item\tQty\t12/1\t12/2\t12/3\t12/4\t12/5\t12/7\t12/8\t12/9\t12/10',
+  'Lyla\tPAXAR\tILA Send Qty (Pcs)\t288,790 \t77,653 \t16,883 \t438,854 \t0 \t238,895 \t709,381 \t164,248 \t',
+  'Ivan\tATLL,ATLLAR,ATLLARGLOC,ATLLBR,ATLLMEX,ATLLNSAM,ATLSAD,ATLSCHILE, ATLSMEX\tPO Qty (prs)\t27,587 \t27,688 \t16,552 \t0 \t0 \t29,802 \t28,262 \t26,235 \t',
+  '\t\tActual Qty (pcs)\t55,174 \t55,376 \t33,104 \t0 \t0 \t59,604 \t56,524 \t52,470 \t',
+  '\t\tPrinted Qty (pcs)\t55,174 \t55,376 \t33,104 \t0 \t0 \t57,106 \t56,524 \t52,470 \t',
+  '\tATLS,ATLSAR,ATLSARGLOC,ATLSBR,ATLSNSAM\tPrinted Qty (pcs)\t0 \t0 \t0 \t3,420 \t0 \t0 \t0 \t0 \t',
+  '\tReason\t\t\t\t\tAudit by AD\t\t\t\t\t',
+  'Magie\tATLL,ATLLAR\tPrinted Qty (pcs)\t55,154 \t55,280 \t31,812 \t3,704 \t0 \t41,968 \t55,184 \t55,112 \t',
+  '\tATLS,ATLSAR\tPrinted Qty (pcs)\t0 \t0 \t0 \t8,918 \t0 \t7,650 \t0 \t0 \t',
+  '\t\tReason\t\t\t\tAudit by AD\t\t\tRepair Printhead (Blur Label)\t\t',
+  'Novan\tATLL,ATLLAR\tPrinted Qty (pcs)\t55,107 \t36,973 \t26,450 \t28,352 \t0 \t2,538 \t44,123 \t39,548 \t',
+  '\tATLS,ATLSAR\tPrinted Qty (pcs)\t0 \t110 \t0 \t0 \t0 \t0 \t0 \t0 \t',
+  'Rio\tATLL,ATLLAR\tPrinted Qty (pcs)\t54,297 \t56,355 \t31,648 \t55,310 \t0 \t50,823 \t38,300 \t55,434 \t',
+  '\tATLS,ATLSAR\tPrinted Qty (pcs)\t1,109 \t0 \t0 \t0 \t0 \t588 \t18,108 \t0 \t',
+  '\tTotal Printing Qty\t\t220,841 \t204,094 \t123,014 \t99,704 \t0 \t160,673 \t212,239 \t202,564 \t0',
+  'Lyla\tAVERYIPPS\tILA Send Qty (Pcs)\t251,088 \t146,348 \t70,901 \t261,416 \t51,482 \t194,606 \t508,287 \t113,274 \t',
+  'Annis\tABSBOX,ABSBOXAR\tPrinted Qty (pcs)\t0 \t0 \t0 \t0 \t31,051 \t0 \t0 \t0 \t',
+  '\tHSD2ERF, SAMRFIDHT\tPrinted Qty (pcs)\t32,395 \t35,533 \t32,312 \t35,310 \t0 \t35,303 \t35,348 \t35,145 \t',
+  'Fajar\tHSD2ERF, SAMRFIDHT\tPrinted Qty (pcs)\t33,194 \t35,052 \t33,162 \t8,069 \t0 \t6,799 \t18,331 \t33,029 \t',
+  'Tia\tABSBOX,ABSBOXAR\tPrinted Qty (pcs)\t26,482 \t27,539 \t14,787 \t32,357 \t25,066 \t22,978 \t30,714 \t32,562 \t',
+  '\tCPHISBPST, CSBOSFW\tPrinted Qty (pcs)\t0 \t636 \t0 \t0 \t2,746 \t264 \t2,563 \t718 \t',
+  '\tCJABCST,PERUBCL\tPrinted Qty (pcs)\t1,200 \t0 \t0 \t0 \t0 \t2,472 \t0 \t0 \t',
+  '\t"CBSSFW-UK,CSBATA,\nCSUSKACL"\tPrinted Qty (pcs)\t2,625 \t2,526 \t14,850 \t0 \t2,744 \t3,993 \t1,760 \t2,216 \t',
+  '\tANFLOC,COBOS\tPrinted Qty (pcs)\t0 \t0 \t0 \t0 \t0 \t516 \t0 \t0 \t',
+  '\tCASOSOC,CODEC\tPrinted Qty (pcs)\t0 \t0 \t1,018 \t0 \t0 \t0 \t0 \t0 \t',
+  'Yuyu\tABSBOX,ABSBOXAR\tPrinted Qty (pcs)\t31,262 \t27,033 \t28,552 \t30,449 \t0 \t38,027 \t32,272 \t35,270 \t',
+  'Yudi\tCHANDEAN,CHLCFW,HSD2,HSD2E\tPrinted Qty (pcs)\t36,230 \t35,730 \t41,174 \t46,096 \t0 \t35,340 \t35,720 \t35,645 \t',
+  '\tTotal Printing Qty\t\t163,388 \t164,049 \t165,855 \t152,281 \t61,607 \t145,692 \t156,708 \t174,585 \t0',
+  'Shipping mark & Packing plan\t\t\t\t\t\t\t\t\t\t\t',
+  'Riki\tShipping Mark - A5\tPrinted Qty (pcs)\t0 \t0 \t0 \t0 \t0 \t0 \t301 \t0 \t',
+  'Diana\tPacking plan\tPO Qty (PO)\t39 \t35 \t42 \t47 \t0 \t40 \t21 \t24 \t',
+  '\tDecember Monthly Total Qty\tPrint Qty (pcs)\t\t\t\t\t\t\t\t\t',
+  '\tsize label ATLL, etc\t1,183,226 \t\t\t\t\t\t\t\t\t',
+].join('\n');
+
+assertEq(detectTableTextKind(dailyMatrixTsv), 'daily', 'detectTableTextKind detects daily matrix');
+const matrixDailyRes = parseDailyOutputText(dailyMatrixTsv, [], 2026);
+assertEq(matrixDailyRes.dailyOutputs.length, 8, '8 active printed days (12/10 zero excluded)');
+assertEq(matrixDailyRes.dailyOutputs[0].byGroup, {
+  ADTP: 61569,
+  'Snap 700': 36230,
+  'Snap 500': 110421,
+  RFID: 65589,
+}, 'matrix day 12/1 exact byGroup prs (Snap 500 pcs/2)');
+assertEq(matrixDailyRes.dailyOutputs[7].outputPrs, 275867, 'matrix day 12/9 total 275,867 prs');
+assertEq(matrixDailyRes.detectedPics?.length, 10, 'detected 10 printer PIC operators (excluding Lyla/Diana/Restu)');
+
+// =========================================================
+// 9. PO Number 10-Digit Zero-Padding & 5-Day + Holiday Calendar
+// =========================================================
+assertEq(formatPoNumber10Digits(902868791), '0902868791', 'numeric 9-digit PO padded to 10 digits');
+assertEq(formatPoNumber10Digits('902868791'), '0902868791', 'string 9-digit PO padded to 10 digits');
+assertEq(formatPoNumber10Digits('0902866632'), '0902866632', '10-digit PO unchanged');
+assertEq(formatPoNumber10Digits('902868791.0'), '0902868791', 'float-like 9-digit PO padded to 10 digits');
+
+const paddedPoTsv = userTsv.replace('0902866632', '902866632');
+const paddedPoRes = parseTrackingBuffer(new TextEncoder().encode(paddedPoTsv), {
+  referenceDateIso: '2026-12-01',
+});
+assertEq(paddedPoRes.orders[0].poNumber, '0902866632', 'parser pads 9-digit PO to 10 digits');
+
+const holidayIsoSet = new Set(DEFAULT_INDONESIAN_HOLIDAYS.map((h) => h.isoDate));
+// 2026-12-24 (Thu) -> +1 working day skips 2026-12-25 (Christmas) & 2026-12-26/27 (Sat/Sun) -> 2026-12-28 (Mon)
+const xmasEst = estimateClearanceCalendarDate('2026-12-24', 1, holidayIsoSet);
+assertEq(xmasEst.finishIso, '2026-12-28', 'clearance skips Christmas (Dec 25) and weekend (Dec 26-27)');
+assertEq(xmasEst.skippedHolidays, 1, 'counted 1 skipped holiday (Dec 25)');
+assertEq(xmasEst.skippedWeekends, 2, 'counted 2 skipped weekend days (Dec 26-27)');
+
+// Working days diff from Fri 2026-12-11 to Mon 2026-12-14 is 1 working day (Sat/Sun excluded)
+assertEq(
+  countWorkingDaysDiff('2026-12-14', '2026-12-11', holidayIsoSet),
+  1,
+  'Fri Dec 11 -> Mon Dec 14 is 1 working day'
+);
+assertEq(
+  countWorkingDaysDiff('2026-12-28', '2026-12-24', holidayIsoSet),
+  1,
+  'Thu Dec 24 -> Mon Dec 28 with Dec 25 holiday is 1 working day'
+);
+
+const workdayProjected = projectOrderForPriorityBasis(parsedPodd.orders[0], 'lpd', {
+  workdayMode: true,
+  holidayIsoSet,
+  referenceIso: '2026-12-11',
+});
+assertEq(
+  workdayProjected.poNumber,
+  '4500123456',
+  'workdayMode preserves 10-digit PO'
+);
+
 console.log(
-  `ALL TYPESCRIPT PARSER PARITY TESTS PASSED (${CLASSIFICATION_VECTORS.length} classification vectors + workbook/FIFO/error checks)`
+  `ALL TYPESCRIPT PARSER PARITY TESTS PASSED (${CLASSIFICATION_VECTORS.length} classification vectors + workbook/matrix/FIFO/PO10/holiday checks)`
 );
