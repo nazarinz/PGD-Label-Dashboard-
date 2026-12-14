@@ -340,7 +340,7 @@ export function ExecutiveDashboardView() {
             {yesterdayAchievementPct}%
           </p>
           <p className="font-mono-num text-[11px] text-light-on-surface-variant tabular-nums">
-            {formatIndonesianNumber(yesterdayRecord.outputPrs)} / {formatIndonesianNumber(DAILY_CAPACITY_TARGET_PRS)} prs
+            {formatIndonesianNumber(yesterdayRecord.outputPrs)} / {formatIndonesianNumber(yesterdayRecord.targetPrs)} prs
           </p>
         </article>
 

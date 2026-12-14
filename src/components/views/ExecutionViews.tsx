@@ -661,6 +661,8 @@ export function DataUpdateView() {
     requestCreateSpreadsheet,
     requestSaveToSpreadsheet,
     requestLoadFromSpreadsheet,
+    canImport,
+    usesSupabase,
     importParsedTrackingReport,
     importDailyOutputReport,
     importPrinterMaterialReport,
@@ -672,6 +674,7 @@ export function DataUpdateView() {
   const [sourceMode, setSourceMode] = useState<UploadSourceMode>('excel-harian');
   const [excelKind, setExcelKind] = useState<ExcelKind>('tracking');
   const [selectedFileName, setSelectedFileName] = useState<string>('');
+  const [selectedFileSha256, setSelectedFileSha256] = useState<string>();
   const [pastedText, setPastedText] = useState<string>('');
   const [parsedTracking, setParsedTracking] = useState<ParsedTrackingResult | null>(null);
   const [parsedDaily, setParsedDaily] = useState<ParsedDailyOutputResult | null>(null);
@@ -686,6 +689,7 @@ export function DataUpdateView() {
 
   const clearSelection = () => {
     setSelectedFileName('');
+    setSelectedFileSha256(undefined);
     setParsedTracking(null);
     setParsedDaily(null);
     setParsedPrinter(null);
@@ -697,7 +701,7 @@ export function DataUpdateView() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || isParsing || isImporting) return;
     clearSelection();
     setSelectedFileName(file.name);
     setIsParsing(true);
@@ -712,6 +716,20 @@ export function DataUpdateView() {
       } else {
         setSourceMode('excel-harian');
         const buffer = await file.arrayBuffer();
+        if (/\.xlsx?$/.test(lowerName)) {
+          if (!globalThis.crypto?.subtle) {
+            throw new Error('Gunakan HTTPS atau localhost untuk memeriksa duplikat file Excel.');
+          }
+          const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
+          const fileSha256 = Array.from(new Uint8Array(digest), (byte) =>
+            byte.toString(16).padStart(2, '0')
+          ).join('');
+          const previousUpload = uploadHistory.find((entry) => entry.fileSha256 === fileSha256);
+          if (previousUpload) {
+            throw new Error(`File Excel ini sudah diunggah sebagai “${previousUpload.filename}”.`);
+          }
+          setSelectedFileSha256(fileSha256);
+        }
         const detectedKind = detectExcelWorkbookKind(buffer);
         const targetKind: ExcelKind = detectedKind ?? excelKind;
         if (detectedKind && detectedKind !== excelKind) {
@@ -770,20 +788,22 @@ export function DataUpdateView() {
   const hasReadyData = Boolean(parsedBundle || parsedTracking || parsedDaily || parsedPrinter);
 
   const handleConfirmImport = async () => {
-    if (!hasReadyData || !selectedFileName || isImporting) return;
+    if (!canImport || !hasReadyData || !selectedFileName || isImporting) return;
     setIsImporting(true);
     try {
       if (parsedBundle) {
         await importPythonBundle(selectedFileName, parsedBundle);
       } else if (parsedTracking) {
-        await importParsedTrackingReport(selectedFileName, parsedTracking);
+        await importParsedTrackingReport(selectedFileName, parsedTracking, selectedFileSha256);
       } else if (parsedDaily) {
-        await importDailyOutputReport(selectedFileName, parsedDaily);
+        await importDailyOutputReport(selectedFileName, parsedDaily, selectedFileSha256);
       } else if (parsedPrinter) {
-        await importPrinterMaterialReport(selectedFileName, parsedPrinter);
+        await importPrinterMaterialReport(selectedFileName, parsedPrinter, selectedFileSha256);
       }
       clearSelection();
       setPastedText('');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Gagal menyimpan impor.', 'warning');
     } finally {
       setIsImporting(false);
     }
@@ -795,7 +815,11 @@ export function DataUpdateView() {
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Update Data &amp; Google Sheets</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Impor hasil proses Python ETL (dashboard_bundle.json) atau unggah 3 laporan Excel harian secara langsung, lalu simpan ke Google Sheets
+            {usesSupabase
+              ? canImport
+                ? 'Terapkan laporan Excel atau hasil Python ETL untuk menyimpan data dashboard di Supabase.'
+                : 'Akun ini memiliki akses lihat. Hubungi pengelola dashboard untuk memperoleh akses impor.'
+              : 'Impor hasil proses Python ETL (dashboard_bundle.json) atau unggah 3 laporan Excel harian secara langsung, lalu simpan ke Google Sheets'}
           </p>
         </div>
         <button
@@ -1140,6 +1164,7 @@ export function DataUpdateView() {
                 type="file"
                 accept=".xlsx,.xls,.csv,.tsv,.json"
                 onChange={handleFileChange}
+                disabled={isParsing || isImporting}
                 className="sr-only"
               />
             </label>
@@ -1295,12 +1320,14 @@ export function DataUpdateView() {
           <div className="flex flex-wrap items-center gap-gutter-sm">
             <button
               type="button"
-              disabled={!hasReadyData || isParsing || isImporting}
+              disabled={!canImport || !hasReadyData || isParsing || isImporting}
               onClick={handleConfirmImport}
               className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity"
             >
               {isImporting
                 ? 'Menyinkronkan data...'
+                : !canImport
+                ? 'Akses Lihat'
                 : hasReadyData
                 ? 'Terapkan Data ke Dashboard'
                 : 'Pilih File Terlebih Dahulu'}

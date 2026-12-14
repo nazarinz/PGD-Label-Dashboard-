@@ -359,6 +359,7 @@ const UPLOAD_HISTORY_HEADERS = [
   'rowsProcessed',
   'uploadedBy',
   'status',
+  'fileSha256',
 ] as const;
 
 const SETTINGS_HEADERS = ['key', 'value'] as const;
@@ -591,6 +592,7 @@ export async function loadStateFromSpreadsheet(
       rowsProcessed: parseNum(r.rowsProcessed, 0),
       uploadedBy: r.uploadedBy,
       status: r.status === 'Perlu Verifikasi' ? 'Perlu Verifikasi' : 'Sukses',
+      fileSha256: r.fileSha256 || undefined,
     }));
   }
 
@@ -748,6 +750,7 @@ export async function saveStateToSpreadsheet(
           u.rowsProcessed,
           u.uploadedBy,
           u.status,
+          u.fileSha256 ?? '',
         ]),
       ],
     },

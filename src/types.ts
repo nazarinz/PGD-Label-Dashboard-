@@ -140,6 +140,7 @@ export interface PicOperator {
 export interface UploadHistoryItem {
   id: string;
   filename: string;
+  fileSha256?: string;
   uploadedAt: string;
   reportDateLabel: string;
   rowsProcessed: number;

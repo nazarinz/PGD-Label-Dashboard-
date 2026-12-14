@@ -1,4 +1,5 @@
 import React from 'react';
+import { DatabaseAccess } from './components/DatabaseAccess';
 import { Sidebar } from './components/Sidebar';
 import { EvaluasiPerformaView } from './components/views/EvaluasiPerformaView';
 import { ExecutiveDashboardView } from './components/views/ExecutiveDashboardView';
@@ -103,8 +104,12 @@ function AppShell() {
 
 export default function App() {
   return (
-    <ControlSystemProvider>
-      <AppShell />
-    </ControlSystemProvider>
+    <DatabaseAccess>
+      {(database) => (
+        <ControlSystemProvider database={database}>
+          <AppShell />
+        </ControlSystemProvider>
+      )}
+    </DatabaseAccess>
   );
 }

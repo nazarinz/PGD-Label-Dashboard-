@@ -12,6 +12,7 @@ import {
   INITIAL_UPLOAD_HISTORY,
 } from '../data/initialData';
 import { User } from 'firebase/auth';
+import { saveDatabaseDashboard, type DatabaseDashboard } from '../services/dashboardDatabase';
 import {
   getAccessToken,
   googleLogout,
@@ -63,7 +64,7 @@ const STORAGE_KEY = 'label_print_control_state_v2';
 const ORDERS_STORAGE_KEY = 'label_print_control_orders_v2';
 const LEGACY_STORAGE_KEYS = ['label_print_control_state_v1', 'label_print_control_orders_v1'];
 
-interface PersistedState {
+export interface PersistedState {
   orders: TrackingOrder[];
   printerGroups: PrinterGroupSummary[];
   dailyOutputs: DailyOutputRecord[];
@@ -96,6 +97,8 @@ interface ControlSystemContextValue extends PersistedState {
   toast: ToastMessage | null;
   dismissToast: () => void;
   showToast: (text: string, tone?: 'success' | 'warning' | 'info') => void;
+  canImport: boolean;
+  usesSupabase: boolean;
   // Google Sheets sync state & actions
   googleUser: User | null;
   hasSheetsAccessToken: boolean;
@@ -145,9 +148,9 @@ interface ControlSystemContextValue extends PersistedState {
   reallocateGroupCapacity: (fromGroup: PrinterGroupId, toGroup: PrinterGroupId, amountPrs: number) => void;
   addDailyOutputEntry: (group: PrinterGroupId, addedPrs: number, downtimeMinutes: number, note: string) => void;
   updateDailyLossReason: (isoDate: string, targetType: 'pic' | 'group', targetId: string, reason: string) => void;
-  importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult) => Promise<void>;
-  importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult) => Promise<void>;
-  importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult) => Promise<void>;
+  importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult, fileSha256?: string) => Promise<void>;
+  importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult, fileSha256?: string) => Promise<void>;
+  importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult, fileSha256?: string) => Promise<void>;
   importPythonBundle: (filename: string, bundle: PythonDashboardBundle) => Promise<void>;
   uploadTrackingReport: (filename: string, rowCount: number) => void;
   resetAllData: () => void;
@@ -239,6 +242,10 @@ function loadInitialState(): PersistedState {
   } catch {
     // Ignore invalid storage
   }
+  return createInitialState();
+}
+
+function createInitialState(): PersistedState {
   return {
     orders: INITIAL_ORDERS,
     printerGroups: INITIAL_PRINTER_GROUPS,
@@ -274,8 +281,14 @@ const EMPTY_DAILY_OUTPUT: DailyOutputRecord = {
   byGroup: { ADTP: 0, 'Snap 700': 0, 'Snap 500': 0, RFID: 0 },
 };
 
-export function ControlSystemProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedState>(loadInitialState);
+export function ControlSystemProvider({ children, database }: {
+  children: React.ReactNode;
+  database?: DatabaseDashboard;
+}) {
+  const [state, setState] = useState<PersistedState>(() =>
+    database ? database.payload ?? createInitialState() : loadInitialState()
+  );
+  const databaseRevision = useRef(database?.revision ?? 0);
   const [activeSection, setActiveSection] = useState<NavSectionId>('executive-dashboard');
   const [selectedPicId, setSelectedPicId] = useState<string>(() => state.pics[0]?.id ?? '');
   const [labelCategoryFilter, setLabelCategoryFilter] = useState<'Semua' | LabelCategoryKey>('Semua');
@@ -301,6 +314,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
   // Persist operational settings separately from large tracking orders so quota limits never corrupt core settings
   useEffect(() => {
+    if (database) return;
     try {
       const { orders: _orders, ...coreState } = state;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(coreState));
@@ -312,7 +326,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     } catch {
       // Ignore quota errors if Excel upload exceeds ~5MB browser localStorage cap (Google Sheets holds full rows)
     }
-  }, [state]);
+  }, [state, database]);
 
   useEffect(() => {
     const unsubscribe = initGoogleAuth((user) => {
@@ -1289,12 +1303,33 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     showToast(trimmed ? `Catatan loss (${trimmed}) disimpan.` : 'Catatan loss dihapus.', 'info');
   };
 
-  const importParsedTrackingReport = async (filename: string, parsed: ParsedTrackingResult) => {
+  const commitImport = async (
+    apply: (current: PersistedState) => PersistedState,
+    fileSha256?: string,
+  ) => {
+    const previousUpload = fileSha256
+      ? stateRef.current.uploadHistory.find((entry) => entry.fileSha256 === fileSha256)
+      : undefined;
+    if (previousUpload) {
+      throw new Error(`File Excel ini sudah diunggah sebagai “${previousUpload.filename}”.`);
+    }
+    if (database) {
+      if (database.role !== 'editor') throw new Error('Akun ini memiliki akses lihat saja.');
+      databaseRevision.current = await saveDatabaseDashboard(
+        databaseRevision.current,
+        apply(stateRef.current)
+      );
+    }
+    setState(apply);
+  };
+
+  const importParsedTrackingReport = async (filename: string, parsed: ParsedTrackingResult, fileSha256?: string) => {
     const now = new Date();
     const dateShort = formatShortDateId(now);
     const newEntry: UploadHistoryItem = {
       id: `upl-${Date.now()}`,
       filename,
+      fileSha256,
       uploadedAt: formatUploadTimestampId(now),
       reportDateLabel: dateShort,
       rowsProcessed: parsed.summary.totalRows,
@@ -1343,13 +1378,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
     const enrichedOrders = parsed.orders.map((o) => enrichOrderWithDefaultPics(o, state.pics));
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       orders: enrichedOrders,
       printerGroups: nextPrinterGroups,
       uploadHistory: [newEntry, ...prev.uploadHistory],
       adjustments: nextAdjustments,
-    }));
+    }), fileSha256);
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1365,12 +1400,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     );
   };
 
-  const importDailyOutputReport = async (filename: string, parsed: ParsedDailyOutputResult) => {
+  const importDailyOutputReport = async (filename: string, parsed: ParsedDailyOutputResult, fileSha256?: string) => {
     const now = new Date();
     const dateShort = formatShortDateId(now);
     const newEntry: UploadHistoryItem = {
       id: `upl-daily-${Date.now()}`,
       filename,
+      fileSha256,
       uploadedAt: formatUploadTimestampId(now),
       reportDateLabel: parsed.latestDateLabel,
       rowsProcessed: parsed.rowCount,
@@ -1414,13 +1450,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       addedTodayOutputPrs: latestDay?.outputPrs ?? state.adjustments.addedTodayOutputPrs,
     };
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       dailyOutputs: parsed.dailyOutputs,
       pics: nextPics,
       uploadHistory: [newEntry, ...prev.uploadHistory],
       adjustments: nextAdjustments,
-    }));
+    }), fileSha256);
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1438,12 +1474,14 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
   const importPrinterMaterialReport = async (
     filename: string,
-    parsed: ParsedPrinterMaterialResult
+    parsed: ParsedPrinterMaterialResult,
+    fileSha256?: string
   ) => {
     const now = new Date();
     const newEntry: UploadHistoryItem = {
       id: `upl-mat-${Date.now()}`,
       filename,
+      fileSha256,
       uploadedAt: formatUploadTimestampId(now),
       reportDateLabel: formatShortDateId(now),
       rowsProcessed: parsed.materials.length + parsed.pics.length,
@@ -1480,13 +1518,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       };
     });
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       materials: nextMaterials,
       pics: nextPics,
       printerGroups: nextGroups,
       uploadHistory: [newEntry, ...prev.uploadHistory],
-    }));
+    }), fileSha256);
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1529,7 +1567,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       hasUploadedLiveTracking: true,
     };
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       orders: enrichedBundleOrders,
       printerGroups: nextPrinterGroups,
@@ -1623,6 +1661,8 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     setLabelCategoryFilter,
     toast,
     dismissToast,
+    canImport: !database || database.role === 'editor',
+    usesSupabase: Boolean(database),
     showToast,
     googleUser,
     hasSheetsAccessToken,
