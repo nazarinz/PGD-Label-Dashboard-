@@ -27,7 +27,7 @@ export function ExecutiveDashboardView() {
     maxClearanceGroup,
     printerGroups,
     poddQueueRisk,
-    dailyOutputs,
+    dailyOutputs: allDays,
     adjustments,
     orders,
     pics,
@@ -39,6 +39,7 @@ export function ExecutiveDashboardView() {
     holidayIsoSet,
   } = useControlSystem();
 
+  const dailyOutputs = allDays.slice(-14);
   const hasAnyData =
     orders.length > 0 ||
     dailyOutputs.length > 0 ||

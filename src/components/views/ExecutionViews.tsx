@@ -1,3 +1,9 @@
+import {ImportHistory} from '../ImportHistory';
+import {compareRows,reconcile,matKey,spareKey,dateKey,orderKey,orderSignature,uploadDay,uploadKind,wibDate} from '../../utils/importPolicy';
+async function fileHash(buffer:ArrayBuffer) {
+  const digest=await crypto.subtle.digest('SHA-256',buffer);
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
 import React, { useEffect, useState } from 'react';
 import { DAILY_CAPACITY_TARGET_PRS, useControlSystem } from '../../context/ControlSystemContext';
 import { formatIndonesianNumber, LABEL_CATEGORIES, TODAY_LABEL } from '../../data/initialData';
@@ -641,7 +647,9 @@ type UploadSourceMode = 'excel-harian' | 'tempel-tabel' | 'python-json';
 type ExcelKind = 'tracking' | 'daily' | 'printer';
 
 export function DataUpdateView() {
+  const [reportDate,setReportDate]=useState(wibDate);
   const {
+    importBase, databaseRole,
     adjustments,
     uploadHistory,
     pics,
@@ -686,6 +694,7 @@ export function DataUpdateView() {
   const [newSheetTitle, setNewSheetTitle] = useState<string>('Label Print Control - Data Produksi');
 
   const clearSelection = () => {
+    setReportDate(wibDate());
     setSelectedFileName('');
     setSelectedFileSha256(undefined);
     setParsedTracking(null);
@@ -706,6 +715,11 @@ export function DataUpdateView() {
 
     try {
       const lowerName = file.name.toLowerCase();
+      const buffer=await file.arrayBuffer();
+      const digest=await fileHash(buffer);
+      const previous=uploadHistory.find(u=>u.fileSha256===digest);
+      if(previous)throw Error('File identik sudah diunggah sebagai '+previous.filename);
+      setSelectedFileSha256(digest);
       if (lowerName.endsWith('.json')) {
         setSourceMode('python-json');
         const bundle = await parsePythonBundleJson(file);
@@ -713,21 +727,6 @@ export function DataUpdateView() {
         setValidationIssues(bundle.validationIssues ?? []);
       } else {
         setSourceMode('excel-harian');
-        const buffer = await file.arrayBuffer();
-        if (/\.xlsx?$/.test(lowerName)) {
-          if (!globalThis.crypto?.subtle) {
-            throw new Error('Gunakan HTTPS atau localhost untuk memeriksa duplikat file Excel.');
-          }
-          const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
-          const fileSha256 = Array.from(new Uint8Array(digest), (byte) =>
-            byte.toString(16).padStart(2, '0')
-          ).join('');
-          const previousUpload = uploadHistory.find((entry) => entry.fileSha256 === fileSha256);
-          if (previousUpload) {
-            throw new Error(`File Excel ini sudah diunggah sebagai “${previousUpload.filename}”.`);
-          }
-          setSelectedFileSha256(fileSha256);
-        }
         const detectedKind = detectExcelWorkbookKind(buffer);
         const targetKind: ExcelKind = detectedKind ?? excelKind;
         if (detectedKind && detectedKind !== excelKind) {
@@ -757,11 +756,14 @@ export function DataUpdateView() {
     }
   };
 
-  const handleParsePastedTable = () => {
+  const handleParsePastedTable = async () => {
     if (!pastedText.trim()) return;
     clearSelection();
     setIsParsing(true);
     try {
+      const digest=await fileHash(new TextEncoder().encode(pastedText.trim()).buffer);
+      if(uploadHistory.some(u=>u.fileSha256===digest))throw Error('Data tempel identik sudah diunggah.');
+      setSelectedFileSha256(digest);
       const detected = detectTableTextKind(pastedText);
       if (detected === 'daily') {
         const res = parseDailyOutputText(pastedText, pics);
@@ -785,18 +787,60 @@ export function DataUpdateView() {
 
   const hasReadyData = Boolean(parsedBundle || parsedTracking || parsedDaily || parsedPrinter);
 
+  const review=React.useMemo(()=>{
+    if(parsedTracking||parsedBundle){
+      const incoming=(parsedTracking??parsedBundle)!.orders;
+      const updated=reconcile(importBase.orders,incoming);
+      return {...compareRows(importBase.orders,updated,orderKey,orderSignature),unit:'order',reportDay:reportDate};
+    }
+    if(parsedDaily){
+      const days=parsedDaily.dailyOutputs;
+      const months=new Set(days.map(d=>d.isoDate.slice(0,7)));
+      const prior=importBase.dailyOutputs.filter(d=>months.has(d.isoDate.slice(0,7)));
+      return {...compareRows(prior,days,dateKey),unit:'tanggal',reportDay:days.at(-1)?.isoDate??''};
+    }
+    if(parsedPrinter){
+      const items=[...parsedPrinter.materials.map(x=>({id:matKey(x),qty:x.stockQty})),
+        ...(parsedPrinter.spares??[]).map(x=>({id:'Spare '+spareKey(x),qty:x.stockQty}))];
+      const prev=[...importBase.materials.map(x=>({id:matKey(x),qty:x.stockQty})),
+        ...(parsedPrinter.spares?importBase.spares??[]:[]).map(x=>({id:'Spare '+spareKey(x),qty:x.stockQty}))];
+      return {...compareRows(prev,items,x=>x.id),unit:'item stok',reportDay:reportDate};
+    }
+    return null;
+  },[parsedTracking,parsedBundle,parsedDaily,parsedPrinter,importBase,reportDate]);
+  const corrections=React.useMemo(()=>{
+    if(!parsedDaily)return [];
+    const prev=new Map(importBase.dailyOutputs.map(d=>[d.isoDate,d.outputPrs]));
+    return parsedDaily.dailyOutputs.filter(d=>prev.has(d.isoDate)&&prev.get(d.isoDate)!==d.outputPrs)
+      .map(d=>d.isoDate+' · '+prev.get(d.isoDate)?.toLocaleString('id-ID')+' → '+d.outputPrs.toLocaleString('id-ID')+' prs');
+  },[importBase,parsedDaily]);
+  const lastStock=uploadHistory.find(u=>uploadKind(u)==='weekly');
+  const lastTracking=uploadHistory.find(u=>['tracking','bundle'].includes(uploadKind(u)));
+  const olderTracking=!!((parsedTracking||parsedBundle)&&lastTracking&&reportDate<uploadDay(lastTracking));
+  const invalid=review && (olderTracking || !review.summary.incoming || review.duplicates.length ||
+    validationIssues.some(i=>i.level==='error') || !review.reportDay || review.reportDay>wibDate() ||
+    (parsedPrinter&&(!parsedPrinter.materials.length || (lastStock && reportDate<uploadDay(lastStock)))) ||
+    (databaseRole==='editor'&&(parsedPrinter||parsedBundle)));
   const handleConfirmImport = async () => {
     if (!canImport || !hasReadyData || !selectedFileName || isImporting) return;
+    if(!review||invalid||!selectedFileSha256)return;
+    const {summary,reportDay,unit}=review;
+    const promptText=selectedFileName+' · '+reportDay+'\n'+summary.before+' → '+summary.incoming+' '+unit+
+      '. '+summary.added+' baru, '+summary.changed+' berubah, '+summary.missing+' tidak tercantum.\n'+
+      (parsedDaily?'Tanggal di luar file tetap tersimpan.':parsedPrinter?'Stok aktif mengikuti laporan ini.':'Daftar order aktif mengikuti laporan lengkap ini.')+
+      '\nSimpan perubahan?';
+    if(summary.drop?window.prompt(promptText+'\nPerubahan lebih dari 10%. Ketik SIMPAN untuk konfirmasi.')!=='SIMPAN':!window.confirm(promptText))return;
+    const meta={summary,reportDay,reviewed:true as const};
     setIsImporting(true);
     try {
       if (parsedBundle) {
-        await importPythonBundle(selectedFileName, parsedBundle);
+        await importPythonBundle(selectedFileName, parsedBundle, selectedFileSha256, meta);
       } else if (parsedTracking) {
-        await importParsedTrackingReport(selectedFileName, parsedTracking, selectedFileSha256);
+        await importParsedTrackingReport(selectedFileName, parsedTracking, selectedFileSha256, meta);
       } else if (parsedDaily) {
-        await importDailyOutputReport(selectedFileName, parsedDaily, selectedFileSha256);
+        await importDailyOutputReport(selectedFileName, parsedDaily, selectedFileSha256, meta);
       } else if (parsedPrinter) {
-        await importPrinterMaterialReport(selectedFileName, parsedPrinter, selectedFileSha256);
+        await importPrinterMaterialReport(selectedFileName, parsedPrinter, selectedFileSha256, meta);
       }
       clearSelection();
       setPastedText('');
@@ -819,7 +863,7 @@ export function DataUpdateView() {
               ? canImport
                 ? 'Terapkan laporan Excel atau hasil Python ETL untuk menyimpan data dashboard di Supabase.'
                 : 'Akun ini memiliki akses lihat. Hubungi pengelola dashboard untuk memperoleh akses impor.'
-              : 'Impor hasil proses Python ETL (dashboard_bundle.json) atau unggah 3 laporan Excel harian secara langsung, lalu simpan ke Google Sheets'}
+              : 'Impor hasil proses Python ETL (dashboard_bundle.json) atau unggah laporan Excel harian dan mingguan secara langsung, lalu simpan ke Google Sheets'}
           </p>
         </div>
         <button
@@ -831,6 +875,7 @@ export function DataUpdateView() {
         </button>
       </header>
 
+      <ImportHistory />
       {/* Google Sheets Storage & Sync Card */}
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1048,7 +1093,7 @@ export function DataUpdateView() {
                   : 'text-light-on-surface-variant hover:text-light-on-surface'
               }`}
             >
-              Excel Harian (.xlsx / .csv / .tsv)
+              Laporan Excel (.xlsx / .csv / .tsv)
             </button>
             <button
               type="button"
@@ -1086,7 +1131,7 @@ export function DataUpdateView() {
                 [
                   { id: 'tracking', label: '1. Tracking Report' },
                   { id: 'daily', label: '2. Daily Output' },
-                  { id: 'printer', label: '3. Printer & Material' },
+                  { id: 'printer', label: '3. Printer & Material (mingguan)' },
                 ] as const
               ).map((kind) => (
                 <button
@@ -1293,6 +1338,23 @@ export function DataUpdateView() {
             </div>
           )}
 
+          {review&&<section className="border-t border-light-outline-variant pt-3 text-xs flex flex-col gap-2">
+            <strong>Pratinjau perubahan · {review.unit}</strong>
+            {parsedDaily?<p>Periode file {parsedDaily.dailyOutputs[0]?.isoDate} – {review.reportDay}. Tanggal yang tidak tercantum tetap tersimpan.</p>:
+              <label>Tanggal laporan <input type="date" className="p-1 rounded border" value={reportDate} max={wibDate()} onChange={e=>setReportDate(e.target.value)}/></label>}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {Object.entries({Sebelum:review.summary.before,File:review.summary.incoming,Baru:review.summary.added,Berubah:review.summary.changed,Tetap:review.summary.same,'Tidak ada':review.summary.missing}).map(([label,n])=>
+              <div key={label} className="bg-light-surface rounded p-2">{label}<strong className="block text-base">{n.toLocaleString('id-ID')}</strong></div>)}
+            </div>
+            {parsedPrinter&&<p>{parsedPrinter.spares?.length??0} spare part terbaca. Gunakan tanggal stok aktual.</p>}
+            {corrections.length>0&&<details><summary className="cursor-pointer">Koreksi output · {corrections.length} tanggal</summary>
+              <div className="max-h-40 overflow-auto whitespace-pre-line">{corrections.join('\n')}</div></details>}
+            {review.summary.drop&&<strong role="alert" className="text-status-warning">Jumlah turun atau lebih dari 10% data lama tidak ada. Pastikan laporan lengkap.</strong>}
+            {review.absent.length>0&&<details><summary className="cursor-pointer">{parsedDaily?'Tanggal dipertahankan':'Missing · keluar dari daftar aktif, tersedia di riwayat'}</summary>
+              <div className="max-h-40 overflow-auto whitespace-pre-line">{review.absent.join('\n')}</div></details>}
+            {review.duplicates.length>0&&<p role="alert">Duplikat ({review.duplicates.length}) · {review.duplicates.slice(0,8).join(', ')}</p>}
+            {invalid&&<p role="alert" className="text-status-critical">{databaseRole==='editor'&&(parsedPrinter||parsedBundle)?'Unggahan ini memerlukan Manager atau Super User.':'Impor diblokir. Periksa tanggal, data kosong, duplikat, dan hasil validasi. Tanggal tracking dan stok tidak boleh mundur.'}</p>}
+          </section>}
           {validationIssues.length > 0 && (
             <div className="border-t border-light-outline-variant pt-3 flex flex-col gap-1.5">
               <span className="font-label text-label-sm text-light-on-surface">
@@ -1320,7 +1382,7 @@ export function DataUpdateView() {
           <div className="flex flex-wrap items-center gap-gutter-sm">
             <button
               type="button"
-              disabled={!canImport || !hasReadyData || isParsing || isImporting}
+              disabled={!canImport || !hasReadyData || isParsing || isImporting || !!invalid || !selectedFileSha256}
               onClick={handleConfirmImport}
               className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity"
             >

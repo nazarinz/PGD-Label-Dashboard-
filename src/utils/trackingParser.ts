@@ -65,6 +65,7 @@ export interface ParsedDailyOutputResult {
 }
 
 export interface ParsedPrinterMaterialResult {
+  spares?: import('./importPolicy').Spare[];
   materials: MaterialStock[];
   pics: PicOperator[];
   groupCapacities: Partial<Record<PrinterGroupId, { active: number; total: number; dailyCapacityPrs: number }>>;
@@ -1329,6 +1330,8 @@ function parseDailyMatrixSheet(
     return { colIdx: dc.colIdx, isoDate: parsed.iso ?? dc.isoDate };
   });
 
+  if (new Set(dateColumns.map(d=>d.isoDate)).size !== dateColumns.length)
+    throw Error('Kolom tanggal output duplikat. Periksa header laporan.');
   const existingPicByName = new Map<string, PicOperator>();
   pics.forEach((p) => existingPicByName.set(p.name.toLowerCase(), p));
 
@@ -1448,7 +1451,7 @@ function parseDailyMatrixSheet(
       const cell = row[dc.colIdx];
       if (isPrintedMetric) {
         const rawNum = parseOptionalNumber(cell);
-        if (rawNum === null || rawNum <= 0) continue;
+        if (rawNum === null || rawNum < 0) continue;
         const unitKey = `${dc.isoDate}|${grp}|${picId}`;
         const prev = rawUnitMap.get(unitKey);
         if (prev) {
@@ -1484,10 +1487,10 @@ function parseDailyMatrixSheet(
     picOutputTotals.set(item.picId, totals);
   }
 
+  const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta'}).format(new Date());
   const dailyOutputs: DailyOutputRecord[] = [...dayMap.entries()]
-    .filter(([, d]) => d.output > 0)
+    .filter(([date,d]) => d.hasActivity && (d.output>0 || date<=today))
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .slice(-14)
     .map(([isoDate, d]) => ({
       isoDate,
       dateLabel: formatShortDateId(isoDate),
@@ -1502,7 +1505,7 @@ function parseDailyMatrixSheet(
     }));
 
   if (dailyOutputs.length === 0) {
-    throw new Error('Tidak ada baris "Printed Qty (pcs)" bernilai > 0 pada tabel Daily Output.');
+    throw new Error('Tidak ada nilai "Printed Qty (pcs)" yang valid pada tabel Daily Output.');
   }
 
   const latestDay = dailyOutputs[dailyOutputs.length - 1];
@@ -1630,7 +1633,7 @@ export function parseDailyOutputWorkbook(
       const picName = match ? match[2].trim() : printerName;
       const grp = inferPrinterGroup(printerName);
       const picKey = picIdByName.get(picName.toLowerCase()) ?? picName;
-      const upsertKey = `${dateVal.iso}|${picName.toLowerCase()}`;
+      const upsertKey = `${dateVal.iso}|${printerName.toLowerCase()}|${picName.toLowerCase()}`;
 
       let entry = uniqueEntries.get(upsertKey);
       if (!entry) {
@@ -1642,6 +1645,7 @@ export function parseDailyOutputWorkbook(
         const rawNum = parseOptionalNumber(cellVal);
         if (rawNum === null) continue; // Section 8: Ignore empty output cells
         // Section 7: Snap 500 output is reported in pcs -> divide by 2 to prs
+        if (entry.output !== undefined) throw Error('Duplikat output tanggal '+dateVal.iso+' untuk '+colKey);
         entry.output = grp === 'Snap 500' ? Math.round(rawNum / 2) : Math.round(rawNum);
       } else if (remark === 'target') {
         const rawNum = parseOptionalNumber(cellVal);
@@ -1707,9 +1711,11 @@ export function parseDailyOutputWorkbook(
     }
   }
 
+  const reported = new Set([...uniqueEntries.values()].filter(x=>x.output!==undefined).map(x=>x.isoDate));
+  const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta'}).format(new Date());
   const dailyOutputs: DailyOutputRecord[] = [...byIsoDate.entries()]
+    .filter(([date,d]) => reported.has(date) && (d.output>0 || date<=today))
     .sort((a, b) => a[0].localeCompare(b[0]))
-    .slice(-14)
     .map(([isoDate, d]) => ({
       isoDate,
       dateLabel: formatShortDateId(isoDate),
@@ -1834,7 +1840,8 @@ export function parsePrinterMaterialBuffer(
 
       const kit = parseOptionalNumber(pickCol(r, 'kit')) ?? 0;
       const qtyPerKit = parseOptionalNumber(pickCol(r, 'qty (prs)/kit')) ?? 0;
-      const stockQty = parseNumber(pickCol(r, 'actual stock'));
+      const stockQty = parseOptionalNumber(pickCol(r, 'actual stock'));
+      if(stockQty===null||stockQty<0) throw Error('Actual Stock kosong atau tidak valid untuk '+code+'. Gunakan 0 untuk stok habis.');
       const notPrinted = parseNumber(pickCol(r, 'qty not printed (actual orders prs)'));
       if (kit > 0 && qtyPerKit > 0 && Math.abs(kit * qtyPerKit - stockQty) > 1) {
         kitMismatch += 1;
@@ -1940,7 +1947,23 @@ export function parsePrinterMaterialBuffer(
     }
   }
 
-  return { materials, pics, groupCapacities, validationIssues: issues };
+  const sheet=workbook.SheetNames.find(n=>normalizeHeader(n).replace(/\s/g,'').includes('sparepart'));
+  let spares: ParsedPrinterMaterialResult['spares'];
+  if(sheet){
+    const rows=XLSX.utils.sheet_to_json<Record<string,unknown>>(workbook.Sheets[sheet],{defval:''});
+    const key=(r:Record<string,unknown>,names:string[])=>r[Object.keys(r).find(k=>names.includes(normalizeHeader(k)))??''];
+    const items=rows.flatMap(r=>{
+      const name=cleanCellText(key(r,['spare part','spare parts','part name','name']));
+      const code=cleanIdText(key(r,['item code','part code','code','material code']))||name;
+      if(!code||/^total$/i.test(code))return [];
+      const stockQty=parseOptionalNumber(key(r,['actual stock','stock qty','stock','qty','quantity']));
+      if(stockQty===null||stockQty<0)throw Error('Periksa jumlah spare part '+code);
+      return [{code,name:name||code,stockQty,unit:cleanCellText(key(r,['unit','uom','satuan']))||'pcs'}];
+    });
+    if(items.length) spares=items;
+    else issues.push({level:'warning',message:'Spare Part tidak terbaca. Stok spare part sebelumnya dipertahankan.'});
+  } else issues.push({level:'info',message:'Tanpa sheet Spare Part. Stok spare part sebelumnya dipertahankan.'});
+  return { materials, spares, pics, groupCapacities, validationIssues: issues };
 }
 
 export async function parsePrinterMaterialExcel(

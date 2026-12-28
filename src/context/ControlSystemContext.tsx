@@ -1,3 +1,5 @@
+import { reconcile, mergeDays, reconcilePics, matKey, wibDate, type Spare, type Summary } from '../utils/importPolicy';
+type Review = {summary:Summary; reportDay:string; reviewed:true};
 import { estimatePoddQueueRisk, excludeKnownSupplierLabels } from '../utils/printQueue';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -70,6 +72,7 @@ const ORDERS_STORAGE_KEY = 'label_print_control_orders_v2';
 const LEGACY_STORAGE_KEYS = ['label_print_control_state_v1', 'label_print_control_orders_v1'];
 
 export interface PersistedState {
+  spares?: Spare[];
   orders: TrackingOrder[];
   printerGroups: PrinterGroupSummary[];
   dailyOutputs: DailyOutputRecord[];
@@ -93,6 +96,9 @@ export type PendingSheetAction =
   | { kind: 'load-sheet'; spreadsheetId: string; spreadsheetTitle: string };
 
 interface ControlSystemContextValue extends PersistedState {
+  importBase: PersistedState;
+  revision: number;
+  restoreVersion: (target:number,expected:number)=>Promise<void>;
   activeSection: NavSectionId;
   setActiveSection: (section: NavSectionId) => void;
   selectedPicId: string;
@@ -157,10 +163,10 @@ interface ControlSystemContextValue extends PersistedState {
   reallocateGroupCapacity: (fromGroup: PrinterGroupId, toGroup: PrinterGroupId, amountPrs: number) => void;
   addDailyOutputEntry: (group: PrinterGroupId, addedPrs: number, downtimeMinutes: number, note: string) => void;
   updateDailyLossReason: (isoDate: string, targetType: 'pic' | 'group', targetId: string, reason: string) => void;
-  importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult, fileSha256?: string) => Promise<void>;
-  importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult, fileSha256?: string) => Promise<void>;
-  importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult, fileSha256?: string) => Promise<void>;
-  importPythonBundle: (filename: string, bundle: PythonDashboardBundle) => Promise<void>;
+  importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult, fileSha256: string, review: Review) => Promise<void>;
+  importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult, fileSha256: string, review: Review) => Promise<void>;
+  importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult, fileSha256: string, review: Review) => Promise<void>;
+  importPythonBundle: (filename: string, bundle: PythonDashboardBundle, fileSha256:string, review:Review) => Promise<void>;
   uploadTrackingReport: (filename: string, rowCount: number) => void;
   resetAllData: () => void;
 }
@@ -175,6 +181,7 @@ function formatShortDateId(date: Date): string {
 }
 
 function formatUploadTimestampId(date: Date): string {
+  date = new Date(date.getTime()+(420+date.getTimezoneOffset())*60000);
   const short = formatShortDateId(date);
   const hh = String(date.getHours()).padStart(2, '0');
   const min = String(date.getMinutes()).padStart(2, '0');
@@ -234,6 +241,7 @@ function loadInitialState(): PersistedState {
           lossReasonsByGroup: d.lossReasonsByGroup ?? {},
           lossReasonsByPic: d.lossReasonsByPic ?? {},
         })),
+        spares: parsed.spares,
         materials: parsed.materials ?? INITIAL_MATERIALS,
         pics: parsed.pics ?? INITIAL_PICS,
         uploadHistory: parsed.uploadHistory ?? INITIAL_UPLOAD_HISTORY,
@@ -1261,7 +1269,7 @@ export function ControlSystemProvider({ children, database }: {
           lossReasonsByGroup: {},
           lossReasonsByPic: {},
         };
-        nextOutputs = [...prev.dailyOutputs.slice(-13), newDay];
+        nextOutputs = [...prev.dailyOutputs, newDay];
       }
       const nextGroups = prev.printerGroups.map((g) => {
         if (g.id !== group) return g;
@@ -1314,7 +1322,7 @@ export function ControlSystemProvider({ children, database }: {
   const commitImport = async (
     apply: (current: PersistedState) => PersistedState,
     fileSha256?: string,
-    kind?: 'tracking' | 'daily',
+    kind?: 'tracking' | 'daily' | 'weekly',
   ) => {
     const previousUpload = fileSha256
       ? stateRef.current.uploadHistory.find((entry) => entry.fileSha256 === fileSha256)
@@ -1327,7 +1335,7 @@ export function ControlSystemProvider({ children, database }: {
       !entry.fileSha256 && entry.status === 'Sukses' && entry.filename === incoming.filename
         && entry.rowsProcessed === incoming.rowsProcessed,
     );
-    if (legacyDuplicate) {
+    if (legacyDuplicate && !fileSha256) {
       throw new Error(`Riwayat sudah mencatat “${legacyDuplicate.filename}” dengan jumlah baris yang sama.`);
     }
     if (!database) {
@@ -1339,7 +1347,7 @@ export function ControlSystemProvider({ children, database }: {
       const next = apply(stateRef.current);
       const upload = next.uploadHistory[0];
       if (kind === 'tracking') {
-        const key = fileSha256 ?? `${upload.filename}:${next.orders.length}`;
+        const key = [fileSha256??upload.filename,upload.reportDay,next.orders.length].join(':');
         let attempt = trackingAttempts.current.get(key);
         if (!attempt || attempt.revision !== databaseRevision.current || !fileSha256) {
           attempt = prepareTrackingUpload(databaseRevision.current, next.orders, upload);
@@ -1363,6 +1371,11 @@ export function ControlSystemProvider({ children, database }: {
           Object.assign(next, latest.payload);
         }
         trackingAttempts.current.delete(key);
+      } else if (kind==='weekly' && database.payload) {
+        const {materials,pics,printerGroups,spares=[]}=next;
+        databaseRevision.current=await dashboardRpc<number>('pgd_import_stock',{
+          p_expected_revision:databaseRevision.current,p_patch:{materials,pics,printerGroups,spares},p_upload:upload
+        });
       } else if (kind === 'daily' && database.payload) {
         const { dailyOutputs, pics, adjustments } = next;
         databaseRevision.current = await dashboardRpc<number>('pgd_import_daily_output', {
@@ -1399,11 +1412,13 @@ export function ControlSystemProvider({ children, database }: {
     });
   };
 
-  const importParsedTrackingReport = async (filename: string, parsed: ParsedTrackingResult, fileSha256?: string) => {
+  const importParsedTrackingReport = async (filename: string, parsed: ParsedTrackingResult, fileSha256:string, review:Review) => {
     const now = new Date();
-    const dateShort = formatShortDateId(now);
+    const dateShort = formatShortDateId(new Date(review.reportDay+'T12:00:00'));
+    const age=(Date.parse(wibDate())-Date.parse(review.reportDay))/86400000;
     const newEntry: UploadHistoryItem = {
       id: `upl-${Date.now()}`,
+      ...review, kind:'tracking',
       filename,
       fileSha256,
       uploadedAt: formatUploadTimestampId(now),
@@ -1428,8 +1443,10 @@ export function ControlSystemProvider({ children, database }: {
             hexColor: spec.hexColor,
           }));
 
+    const enrichedOrders = reconcile(state.orders,parsed.orders).map(o=>enrichOrderWithDefaultPics(o,state.pics));
     const nextPrinterGroups = baseGroups.map((g) => {
-      const nextPrs = parsed.summary.groupQueues[g.id] ?? 0;
+      const nextPrs=enrichedOrders.reduce((sum,o)=>sum+o.labelBreakdown.reduce((n,l)=>
+        n+(l.printerGroup===g.id && l.parityCode==='P' && l.status==='Not ready'?l.qtyPrs:0),0),0);
       const cap = Math.max(1, g.dailyCapacityPrs);
       return {
         ...g,
@@ -1445,14 +1462,14 @@ export function ControlSystemProvider({ children, database }: {
       resolvedCsPrs: 0,
       addedTodayOutputPrs: state.adjustments.addedTodayOutputPrs,
       trackingDateLabel: dateShort,
-      trackingDaysOld: 0,
-      isDataStale: false,
-      onTimePoddPct: parsed.summary.onTimePoddPct,
+      trackingDaysOld: age,
+      isDataStale: age>0,
+      onTimePoddPct: Math.round(1000*enrichedOrders.filter(o=>o.daysDelta>=0||o.status==='Selesai').length/enrichedOrders.length)/10,
       activeTrackingRows: parsed.summary.totalRows,
       hasUploadedLiveTracking: true,
     };
 
-    const enrichedOrders = parsed.orders.map((o) => enrichOrderWithDefaultPics(o, state.pics));
+
 
     await commitImport((prev) => ({
       ...prev,
@@ -1476,11 +1493,12 @@ export function ControlSystemProvider({ children, database }: {
     );
   };
 
-  const importDailyOutputReport = async (filename: string, parsed: ParsedDailyOutputResult, fileSha256?: string) => {
+  const importDailyOutputReport = async (filename: string, parsed: ParsedDailyOutputResult, fileSha256:string, review:Review) => {
     const now = new Date();
-    const dateShort = formatShortDateId(now);
+
     const newEntry: UploadHistoryItem = {
       id: `upl-daily-${Date.now()}`,
+      ...review, kind:'daily',
       filename,
       fileSha256,
       uploadedAt: formatUploadTimestampId(now),
@@ -1490,7 +1508,8 @@ export function ControlSystemProvider({ children, database }: {
       status: 'Sukses',
     };
 
-    const latestDay = parsed.dailyOutputs[parsed.dailyOutputs.length - 1];
+    const mergedDays=mergeDays(state.dailyOutputs,parsed.dailyOutputs);
+    const latestDay=mergedDays.at(-1);
     const basePics = (() => {
       if (!parsed.detectedPics || parsed.detectedPics.length === 0) return state.pics;
       const byId = new Map<string, PicOperator>(state.pics.map((p) => [p.id, p]));
@@ -1520,15 +1539,13 @@ export function ControlSystemProvider({ children, database }: {
 
     const nextAdjustments: DashboardBaselineAdjustments = {
       ...state.adjustments,
-      trackingDateLabel: dateShort,
-      trackingDaysOld: 0,
-      isDataStale: false,
+
       addedTodayOutputPrs: latestDay?.outputPrs ?? state.adjustments.addedTodayOutputPrs,
     };
 
     await commitImport((prev) => ({
       ...prev,
-      dailyOutputs: parsed.dailyOutputs,
+      dailyOutputs: mergedDays,
       pics: nextPics,
       uploadHistory: [newEntry, ...prev.uploadHistory],
       adjustments: nextAdjustments,
@@ -1551,22 +1568,24 @@ export function ControlSystemProvider({ children, database }: {
   const importPrinterMaterialReport = async (
     filename: string,
     parsed: ParsedPrinterMaterialResult,
-    fileSha256?: string
+    fileSha256: string, review: Review
   ) => {
     const now = new Date();
     const newEntry: UploadHistoryItem = {
       id: `upl-mat-${Date.now()}`,
+      ...review, kind:'weekly',
       filename,
       fileSha256,
       uploadedAt: formatUploadTimestampId(now),
-      reportDateLabel: formatShortDateId(now),
-      rowsProcessed: parsed.materials.length + parsed.pics.length,
+      reportDateLabel: formatShortDateId(new Date(review.reportDay+'T12:00:00')),
+      rowsProcessed: parsed.materials.length + parsed.pics.length + (parsed.spares?.length??0),
       uploadedBy: 'Manajemen / PPIC',
       status: 'Sukses',
     };
 
-    const nextMaterials = parsed.materials.length > 0 ? parsed.materials : state.materials;
-    const nextPics = parsed.pics.length > 0 ? parsed.pics : state.pics;
+    const previous=new Map(state.materials.map(m=>[matKey(m),m]));
+    const nextMaterials=parsed.materials.map(m=>({...m,restockRequested:previous.get(matKey(m))?.restockRequested??m.restockRequested}));
+    const nextPics=reconcilePics(state.pics,parsed.pics);
     const baseGroupsForPrinter: PrinterGroupSummary[] =
       state.printerGroups.length > 0
         ? state.printerGroups
@@ -1597,10 +1616,11 @@ export function ControlSystemProvider({ children, database }: {
     await commitImport((prev) => ({
       ...prev,
       materials: nextMaterials,
+      spares:parsed.spares??prev.spares??[],
       pics: nextPics,
       printerGroups: nextGroups,
       uploadHistory: [newEntry, ...prev.uploadHistory],
-    }), fileSha256);
+    }), fileSha256,'weekly');
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1616,11 +1636,12 @@ export function ControlSystemProvider({ children, database }: {
     );
   };
 
-  const importPythonBundle = async (filename: string, bundle: PythonDashboardBundle) => {
+  const importPythonBundle = async (filename: string, bundle: PythonDashboardBundle, fileSha256:string, review:Review) => {
     const now = new Date();
     const dateShort = formatShortDateId(now);
     const newEntry: UploadHistoryItem = {
       id: `upl-py-${Date.now()}`,
+      ...review, kind:'bundle', fileSha256,
       filename,
       uploadedAt: formatUploadTimestampId(now),
       reportDateLabel: bundle.adjustments?.trackingDateLabel ?? dateShort,
@@ -1630,10 +1651,10 @@ export function ControlSystemProvider({ children, database }: {
     };
 
     const nextPrinterGroups = bundle.printerGroups?.length ? bundle.printerGroups : state.printerGroups;
-    const nextDailyOutputs = bundle.dailyOutputs?.length ? bundle.dailyOutputs : state.dailyOutputs;
+    const nextDailyOutputs = mergeDays(state.dailyOutputs,bundle.dailyOutputs??[]);
     const nextMaterials = bundle.materials?.length ? bundle.materials : state.materials;
-    const nextPics = bundle.pics?.length ? bundle.pics : state.pics;
-    const enrichedBundleOrders = bundle.orders.map((o) => enrichOrderWithDefaultPics(o, nextPics));
+    const nextPics = reconcilePics(state.pics,bundle.pics??[]);
+    const enrichedBundleOrders = reconcile(state.orders,bundle.orders).map((o) => enrichOrderWithDefaultPics(o, nextPics));
     const nextAdjustments: DashboardBaselineAdjustments = bundle.adjustments ?? {
       ...state.adjustments,
       trackingDateLabel: dateShort,
@@ -1652,7 +1673,7 @@ export function ControlSystemProvider({ children, database }: {
       pics: nextPics,
       uploadHistory: [newEntry, ...prev.uploadHistory],
       adjustments: nextAdjustments,
-    }));
+    }),fileSha256);
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1718,6 +1739,15 @@ export function ControlSystemProvider({ children, database }: {
 
   const value: ControlSystemContextValue = {
     ...state,
+    importBase: state,
+    revision: databaseRevision.current,
+    restoreVersion: async(target,expected) => {
+      if(database?.role!=='super_user'||databaseRevision.current!==expected) throw Error('Muat ulang sebelum memulihkan.');
+      await runDatabaseWrite(async()=>{
+        await dashboardRpc('pgd_restore_version',{p_expected_revision:expected,p_target:target});
+        window.location.reload();
+      });
+    },
     orders: effectiveOrders,
     priorityBasisLabel: state.priorityDateBasis === 'lpd' ? 'LPD' : 'PODD',
     setPriorityDateBasis,

@@ -141,6 +141,10 @@ export interface PicOperator {
 }
 
 export interface UploadHistoryItem {
+  kind?: import('./utils/importPolicy').Kind;
+  reportDay?: string;
+  reviewed?: boolean;
+  summary?: import('./utils/importPolicy').Summary;
   id: string;
   filename: string;
   fileSha256?: string;
