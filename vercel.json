@@ -1,0 +1,42 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "framework": "vite"
+    },
+    "etl": {
+      "root": "etl",
+      "runtime": "python",
+      "entrypoint": "main:app"
+    },
+    "health": {
+      "root": "health",
+      "runtime": "node",
+      "entrypoint": "index.mjs",
+      "devCommand": "node index.mjs",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "etl",
+          "format": "url",
+          "env": "ETL_URL"
+        }
+      ]
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/healthz",
+      "destination": {
+        "service": "health"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "app"
+      }
+    }
+  ]
+}
