@@ -803,7 +803,9 @@ export function DataUpdateView() {
       clearSelection();
       setPastedText('');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Gagal menyimpan impor.', 'warning');
+      const message = error instanceof Error ? error.message : 'Gagal menyimpan impor.';
+      setParseError(message);
+      showToast(message, 'warning');
     } finally {
       setIsImporting(false);
     }
@@ -1329,7 +1331,7 @@ export function DataUpdateView() {
                 : !canImport
                 ? 'Akses Lihat'
                 : hasReadyData
-                ? 'Terapkan Data ke Dashboard'
+                ? (parsedTracking && parseError?.includes('Lanjutkan Impor Tracking') ? 'Lanjutkan Impor Tracking' : 'Terapkan Data ke Dashboard')
                 : 'Pilih File Terlebih Dahulu'}
             </button>
           </div>

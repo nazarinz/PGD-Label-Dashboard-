@@ -1,3 +1,4 @@
+import { isSupplierShoebox } from './printQueue';
 import * as XLSX from 'xlsx';
 import {
   DailyOutputRecord,
@@ -778,7 +779,7 @@ function buildColumnMap(rows: unknown[][]): { headerEndRow: number; cols: Column
   );
   const specialSupplierPair = resolveLabelPair(
     () => findStartsWithRow1(['special label order to supplier']),
-    'Special label order to supplier'
+    'Special label order to supplier', false
   );
 
   const shippingMarkItem = findExactRow1(['shipping mark']);
@@ -790,7 +791,7 @@ function buildColumnMap(rows: unknown[][]): { headerEndRow: number; cols: Column
   // Section 2: CS is located in header row 2
   let csCol = nextRow.findIndex((s) => s === 'cs');
   if (csCol === -1) {
-    csCol = findExactRow1(['cs', 'status cs', 'cs status', 'confirm l&p']);
+    csCol = findExactRow1(['cs', 'status cs', 'cs status']);
   }
 
   let gpsCustCol = row1.findIndex(
@@ -1030,9 +1031,12 @@ export function parseTrackingWorkbook(
       );
     }
     if (cols.shoeboxItem !== -1) {
-      breakdown.push(
-        parityToBreakdownItem('Shoebox label', row[cols.shoeboxItem], row[cols.shoeboxDate], qtyPrs)
-      );
+      const shoeboxCode = cleanCellText(row[cols.shoeboxItem]).toUpperCase();
+      if (!isSupplierShoebox(shoeboxCode)) {
+        breakdown.push(
+          parityToBreakdownItem('Shoebox label', row[cols.shoeboxItem], row[cols.shoeboxDate], qtyPrs)
+        );
+      }
     }
     if (cols.hangtagStdItem !== -1) {
       breakdown.push(
@@ -1060,23 +1064,11 @@ export function parseTrackingWorkbook(
     }
 
     // Section 5: CS = N & status P on Special label -> held ('A'), does not apply to other groups
-    const hasSpecialInhouse = cols.specialInhouseItem !== -1;
-    const hasSpecialSupplier = cols.specialSupplierItem !== -1;
-    if (hasSpecialInhouse || hasSpecialSupplier) {
-      const specialItemVal =
-        (hasSpecialInhouse ? cleanCellText(row[cols.specialInhouseItem]) : '') ||
-        (hasSpecialSupplier ? cleanCellText(row[cols.specialSupplierItem]) : '');
-      const specialCellVal =
-        hasSpecialInhouse && row[cols.specialInhouseDate] !== '' && row[cols.specialInhouseDate] !== null && row[cols.specialInhouseDate] !== undefined
-          ? row[cols.specialInhouseDate]
-          : hasSpecialSupplier
-          ? row[cols.specialSupplierDate]
-          : '';
-
+    if (cols.specialInhouseItem !== -1) {
       const specialComp = parityToBreakdownItem(
         'Special label',
-        specialItemVal,
-        specialCellVal,
+        row[cols.specialInhouseItem],
+        row[cols.specialInhouseDate],
         qtyPrs
       );
       if (isCsN && specialComp.parityCode === 'P') {
@@ -1112,8 +1104,8 @@ export function parseTrackingWorkbook(
     const isSpecialLabel =
       (specialComp !== undefined && specialComp.parityCode !== 'N') || isRfid;
 
-    // Section 5: Order is CS-blocked when Special label has P and CS = N (csHeldSpecial)
-    const csReady: 'Y' | 'N' = csHeldSpecial ? 'N' : 'Y';
+    // Keep the source approval flag even when the order has no pending in-house item.
+    const csReady: 'Y' | 'N' = isCsN ? 'N' : 'Y';
 
     const labelStatusRaw = cols.labelStatus !== -1 ? cleanCellText(row[cols.labelStatus]).toLowerCase() : '';
     const isCompleted = notReadyItems.length === 0 && waitingItems.length === 0 && labelStatusRaw !== 'not ready';
@@ -1176,6 +1168,7 @@ export function parseTrackingWorkbook(
       referenceDateIso: referenceIso,
       urgency,
       csReady,
+      sourceCsApproval: isCsN ? 'N' : csRaw === 'Y' || csRaw === 'YES' ? 'Y' : undefined,
       isSpecialLabel,
       materialCode: inferMaterialCode(printerGroup, isRfid),
       assignedPicId: null,

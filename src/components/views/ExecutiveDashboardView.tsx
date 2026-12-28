@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  CAPACITY_LIMIT_DAYS,
   DAILY_CAPACITY_TARGET_PRS,
   useControlSystem,
 } from '../../context/ControlSystemContext';
@@ -29,6 +28,7 @@ export function ExecutiveDashboardView() {
     yesterdayRecord,
     yesterdayAchievementPct,
     printerGroups,
+    poddQueueRisk,
     dailyOutputs,
     adjustments,
     orders,
@@ -55,7 +55,7 @@ export function ExecutiveDashboardView() {
   const [showItemCodeTable, setShowItemCodeTable] = useState<boolean>(true);
 
   const sortedGroups = [...printerGroups].sort((a, b) => b.queueDays - a.queueDays);
-  const maxQueueDays = Math.max(CAPACITY_LIMIT_DAYS + 5, ...sortedGroups.map((g) => g.queueDays));
+  const maxQueueDays = Math.max(1, ...sortedGroups.map((g) => g.queueDays));
   const maxQueuePrs = Math.max(100000, ...sortedGroups.map((g) => g.queuePrs));
 
   const maxOutputScale = 350000;
@@ -367,10 +367,10 @@ export function ExecutiveDashboardView() {
           <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Sisa Belum Print per Grup Printer
+                Antrean per grup printer
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Urutan sisa label belum print dibanding batas ideal {CAPACITY_LIMIT_DAYS} hari kerja
+                PO disorot jika perkiraan selesai cetak melewati 7 hari kerja sebelum PODD.
               </p>
             </div>
             <div
@@ -436,19 +436,17 @@ export function ExecutiveDashboardView() {
                           className={`h-full ${group.colorClass} rounded-sm transition-opacity`}
                           style={{ width: `${widthPct}%`, opacity: isHovered ? 0.88 : 1 }}
                         />
-                        {queueUnit === 'days' && (
-                          <div
-                            aria-hidden="true"
-                            className="absolute top-0 bottom-0 border-l-2 border-dashed border-light-on-surface-variant/60 pointer-events-none"
-                            style={{ left: `${Math.round((CAPACITY_LIMIT_DAYS / maxQueueDays) * 100)}%` }}
-                          />
-                        )}
                       </div>
                       <span className="col-span-3 sm:col-span-2 text-right font-label text-label-lg text-light-on-surface tabular-nums whitespace-nowrap">
                         {queueUnit === 'days'
                           ? `${group.queueDays} hr`
                           : formatCompactJuta(group.queuePrs)}
                       </span>
+                      {(poddQueueRisk.get(group.id) ?? 0) > 0 && (
+                        <span className="col-start-4 col-span-9 text-xs font-semibold text-status-critical">
+                          {formatIndonesianNumber(poddQueueRisk.get(group.id) ?? 0)} PO berisiko lewat batas PODD − 7
+                        </span>
+                      )}
                     </button>
                   );
                 })

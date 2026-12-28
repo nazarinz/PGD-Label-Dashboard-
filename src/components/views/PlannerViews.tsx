@@ -1,5 +1,6 @@
+import { CsCorrectionPanel } from '../CsCorrectionPanel';
 import React, { useEffect, useState } from 'react';
-import { CAPACITY_LIMIT_DAYS, useControlSystem } from '../../context/ControlSystemContext';
+import { useControlSystem } from '../../context/ControlSystemContext';
 import { formatCompactJuta, formatIndonesianNumber } from '../../data/initialData';
 import { PrinterGroupId } from '../../types';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
@@ -513,6 +514,7 @@ export function DeadlineLabelView() {
 export function JadwalTargetView() {
   const {
     printerGroups,
+    poddQueueRisk,
     reallocateGroupCapacity,
     todayIso,
     holidayIsoSet,
@@ -533,7 +535,7 @@ export function JadwalTargetView() {
       <header>
         <h1 className="font-headline text-headline-lg text-light-on-surface">Jadwal &amp; Target Kapasitas</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
-          Sisa belum print per grup printer dan estimasi selesai pada pola {workingDaysPerWeek} hari kerja/minggu (Sen–Jum, dikecualikan akhir pekan &amp; tanggal merah; batas ideal {CAPACITY_LIMIT_DAYS} hari kerja)
+          Estimasi memakai {workingDaysPerWeek} hari kerja/minggu. Sorotan muncul jika cetak diperkirakan selesai lewat 7 hari kerja sebelum PODD.
         </p>
       </header>
 
@@ -545,7 +547,7 @@ export function JadwalTargetView() {
         <>
           <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
             {printerGroups.map((grp) => {
-              const overload = grp.queueDays > CAPACITY_LIMIT_DAYS;
+              const riskCount = poddQueueRisk.get(grp.id) ?? 0;
               const est = estimateClearanceCalendarDate(todayIso, grp.queueDays, holidayIsoSet);
               return (
                 <article
@@ -567,8 +569,8 @@ export function JadwalTargetView() {
                     <span className="text-light-on-surface-variant tabular-nums">
                       {grp.machinesActive}/{grp.machinesTotal} mesin · {formatIndonesianNumber(grp.dailyCapacityPrs)}/hr
                     </span>
-                    <span className={overload ? 'font-semibold text-status-critical' : 'font-semibold text-status-safe'}>
-                      {overload ? `+${grp.queueDays - CAPACITY_LIMIT_DAYS} hr` : 'Aman'}
+                    <span className={riskCount ? 'font-semibold text-status-critical' : 'font-semibold text-status-safe'}>
+                      {riskCount ? `${riskCount} PO berisiko` : 'Dalam batas'}
                     </span>
                   </div>
                 </article>
@@ -820,47 +822,71 @@ export function PenugasanPicView() {
 }
 
 export function SpecialLabelView() {
-  const { orders, priorityBasisLabel, csBlockedCount, csBlockedPrs, escalateOrResolveCs } = useControlSystem();
-  const [page, setPage] = useState<number>(1);
+  const { orders, priorityBasisLabel, escalateOrResolveCs, canManageOperations } = useControlSystem();
+  const [page, setPage] = useState(1);
+  const [statusFilter, setStatusFilter] = useState<'N' | 'Y' | 'all'>('N');
+  const [query, setQuery] = useState('');
   const pageSize = 50;
-  const specialOrders = orders.filter((o) => o.isSpecialLabel);
-  const totalPages = Math.max(1, Math.ceil(specialOrders.length / pageSize));
+  const specialOrders = orders.filter((order) => order.isSpecialLabel || order.csReady === 'N');
+  const pending = specialOrders.filter((order) => order.csReady === 'N');
+  const approvedCount = specialOrders.length - pending.length;
+  const remaining = pending.reduce((total, order) => total + Math.max(0, order.qtyPrs - order.printedPrs), 0);
+  const search = query.trim().toLowerCase();
+  const matchingOrders = specialOrders.filter((order) =>
+    (statusFilter === 'all' || order.csReady === statusFilter)
+    && (!search || [order.poNumber, order.soNumber, order.buyer].some((value) => value.toLowerCase().includes(search)))
+  ).sort((a, b) => a.daysDelta - b.daysDelta);
+  const totalPages = Math.max(1, Math.ceil(matchingOrders.length / pageSize));
   const safePage = Math.min(page, totalPages);
-  const visibleSpecialOrders = specialOrders.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const visibleSpecialOrders = matchingOrders.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="flex flex-col gap-section">
       <header>
         <h1 className="font-headline text-headline-lg text-light-on-surface">Special Label (CS)</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
-          Pantau status approval artwork &amp; data variabel (CS = Y) sebelum order diproses pada mesin cetak
+          Lihat persetujuan artwork dan data variabel sebelum label dicetak.
         </p>
       </header>
 
+      <CsCorrectionPanel />
+
       <section className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg">
-          <p className="font-label text-label-sm text-status-warning">Pending CS = N (Deadline ≤ 7 hari)</p>
+          <p className="font-label text-label-sm text-status-warning">Menunggu persetujuan (CS = N)</p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums mt-1">
-            {formatIndonesianNumber(csBlockedPrs)} prs ({csBlockedCount} order)
+            {formatIndonesianNumber(pending.length)} baris order
           </p>
-          <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
-            Perlu eskalasi ke tim CS buyer agar tidak melewati jadwal {priorityBasisLabel}.
-          </p>
+          <p className="text-sm text-light-on-surface-variant">{formatIndonesianNumber(remaining)} prs sisa cetak</p>
         </article>
-
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg">
-          <p className="font-label text-label-sm text-status-safe">Siap Cetak (CS = Y)</p>
+          <p className="font-label text-label-sm text-status-safe">Disetujui (CS = Y)</p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums mt-1">
-            {specialOrders.filter((o) => o.csReady === 'Y').length} batch
-          </p>
-          <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
-            Artwork dan data variabel sudah disetujui untuk dicetak.
+            {formatIndonesianNumber(approvedCount)} baris order
           </p>
         </article>
       </section>
 
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-        <h2 className="font-headline text-headline-md text-light-on-surface">Order Special Label</h2>
+        <h2 className="font-headline text-headline-md text-light-on-surface">
+          {statusFilter === 'N' ? 'PO menunggu persetujuan CS' : statusFilter === 'Y' ? 'PO disetujui CS' : 'Semua PO Special Label'}
+        </h2>
+        <div className="flex flex-wrap items-end gap-3">
+          <div role="group" aria-label="Filter status CS" className="flex flex-wrap gap-1">
+            {(['N', 'Y', 'all'] as const).map((filter) => (
+              <button key={filter} type="button" aria-pressed={statusFilter === filter}
+                className={`rounded border border-light-outline-variant px-3 py-2 text-sm ${statusFilter === filter ? 'bg-brand-teal text-on-brand-teal' : ''}`}
+                onClick={() => { setStatusFilter(filter); setPage(1); }}>
+                {filter === 'all' ? 'Semua' : `CS = ${filter}`}
+              </button>
+            ))}
+          </div>
+          <label className="flex flex-col gap-1 text-sm">
+            Cari PO, SO, atau buyer
+            <input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }}
+              className="rounded border border-light-outline-variant bg-light-surface px-3 py-2" />
+          </label>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -879,7 +905,7 @@ export function SpecialLabelView() {
                   <td colSpan={6} className="py-8 text-center text-light-on-surface-variant">
                     {orders.length === 0
                       ? 'Belum ada data PO yang diunggah.'
-                      : 'Tidak ada order special label.'}
+                      : 'Tidak ada PO yang cocok dengan filter.'}
                   </td>
                 </tr>
               ) : (
@@ -897,7 +923,7 @@ export function SpecialLabelView() {
                   <td className="py-3 px-3 text-right tabular-nums font-semibold">
                     {formatIndonesianNumber(ord.qtyPrs)}
                   </td>
-                  <td className="py-3 px-3 tabular-nums">{ord.daysDelta} hr kerja</td>
+                  <td className="py-3 px-3 tabular-nums">{ord.daysDelta < 0 ? `Lewat ${-ord.daysDelta} hari kerja` : ord.daysDelta === 0 ? 'Hari ini' : `${ord.daysDelta} hari kerja lagi`}</td>
                   <td
                     className={`py-3 px-3 font-label text-label-sm ${
                       ord.csReady === 'N' ? 'text-status-warning' : 'text-status-safe'
@@ -906,7 +932,7 @@ export function SpecialLabelView() {
                     CS = {ord.csReady}
                   </td>
                   <td className="py-3 pl-3 text-right whitespace-nowrap">
-                    {ord.csReady === 'N' ? (
+                    {ord.csReady === 'N' && canManageOperations ? (
                       <div className="inline-flex gap-2">
                         <button
                           type="button"
@@ -924,7 +950,7 @@ export function SpecialLabelView() {
                         </button>
                       </div>
                     ) : (
-                      <span className="font-label text-label-sm text-status-safe">Siap Cetak</span>
+                      <span className="font-label text-label-sm text-status-safe">{ord.csReady === 'Y' ? 'Disetujui' : 'Menunggu CS'}</span>
                     )}
                   </td>
                 </tr>
@@ -936,8 +962,8 @@ export function SpecialLabelView() {
         {totalPages > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-light-outline-variant text-xs text-light-on-surface-variant">
             <span className="tabular-nums">
-              Menampilkan {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, specialOrders.length)} dari{' '}
-              {formatIndonesianNumber(specialOrders.length)} batch
+              Menampilkan {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, matchingOrders.length)} dari{' '}
+              {formatIndonesianNumber(matchingOrders.length)} baris
             </span>
             <div className="inline-flex items-center gap-1.5">
               <button

@@ -11,6 +11,7 @@ interface NavItem {
 
 export function Sidebar() {
   const {
+    databaseRole,
     activeSection,
     setActiveSection,
     urgentItemCount,
@@ -26,6 +27,14 @@ export function Sidebar() {
     { id: 'radar-risiko', label: 'Risk Monitoring' },
     { id: 'evaluasi-performa', label: 'Evaluasi Performa' },
   ];
+
+  if (databaseRole === 'super_user') {
+    manajemenItems.push({ id: 'manajemen-pengguna', label: 'Manajemen Pengguna' });
+  }
+
+  if (databaseRole === 'super_user' || databaseRole === 'manager') {
+    manajemenItems.push({ id: 'riwayat-audit', label: 'Riwayat Audit' });
+  }
 
   const plannerItems: NavItem[] = [
     { id: 'mendesak', label: 'Mendesak', badgeCount: urgentItemCount },

@@ -11,6 +11,7 @@ export function RadarRisikoView() {
     orders,
     materials,
     printerGroups,
+    poddQueueRisk,
     setActiveSection,
     priorityBasisLabel,
     urgentItemCount,
@@ -134,7 +135,7 @@ export function RadarRisikoView() {
               Sisa Belum Print per Grup Printer
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Perbandingan sisa belum print saat ini terhadap batas ideal 20 hari kerja dan mesin aktif
+              Risiko muncul jika perkiraan selesai melewati 7 hari kerja sebelum PODD.
             </p>
           </div>
           <button
@@ -169,12 +170,10 @@ export function RadarRisikoView() {
                 printerGroups
                   .filter((g) => selectedGroup === 'Semua' || g.id === selectedGroup)
                   .map((grp) => {
-                    const statusLabel =
-                      grp.queueDays >= 40
-                        ? { text: 'Kritis (Overload)', cls: 'text-status-critical' }
-                        : grp.queueDays > 20
-                        ? { text: 'Waspada (>20 hr)', cls: 'text-status-warning' }
-                        : { text: 'Aman', cls: 'text-status-safe' };
+                    const riskCount = poddQueueRisk.get(grp.id) ?? 0;
+                    const statusLabel = riskCount
+                      ? { text: `${riskCount} PO berisiko`, cls: 'text-status-critical' }
+                      : { text: 'Dalam batas', cls: 'text-status-safe' };
                     return (
                       <tr key={grp.id} className="hover:bg-light-surface-container-low/60">
                         <td className="py-3 pr-4 font-label text-label-lg text-light-on-surface">

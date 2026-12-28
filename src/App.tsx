@@ -1,4 +1,6 @@
 import React from 'react';
+import { AuditTrailView } from './components/views/AuditTrailView';
+import { UserManagementView } from './components/views/UserManagementView';
 import { DatabaseAccess } from './components/DatabaseAccess';
 import { Sidebar } from './components/Sidebar';
 import { EvaluasiPerformaView } from './components/views/EvaluasiPerformaView';
@@ -32,6 +34,10 @@ function AppShell() {
         return <RadarRisikoView />;
       case 'evaluasi-performa':
         return <EvaluasiPerformaView />;
+      case 'riwayat-audit':
+        return <AuditTrailView />;
+      case 'manajemen-pengguna':
+        return <UserManagementView />;
       case 'mendesak':
         return <MendesakView />;
       case 'deadline-label':

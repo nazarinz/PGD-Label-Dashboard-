@@ -11,7 +11,9 @@ export type NavSectionId =
   | 'stok-material'
   | 'tracking'
   | 'data-update'
-  | 'mode-pic';
+  | 'mode-pic'
+  | 'manajemen-pengguna'
+  | 'riwayat-audit';
 
 export type PrinterGroupId = 'ADTP' | 'Snap 700' | 'Snap 500' | 'RFID';
 
@@ -78,6 +80,7 @@ export interface TrackingOrder {
   referenceDateIso?: string; // Reference date YYYY-MM-DD used when parsing
   urgency: OrderUrgency;
   csReady: 'Y' | 'N';
+  sourceCsApproval?: 'Y' | 'N';
   isSpecialLabel: boolean;
   materialCode: string;
   assignedPicId: string | null;

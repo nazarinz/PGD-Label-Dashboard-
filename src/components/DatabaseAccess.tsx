@@ -3,6 +3,7 @@ import {
   dashboardDatabase,
   dashboardDatabaseConfigured,
   loadDatabaseDashboard,
+  roleNames,
   type DatabaseDashboard,
 } from '../services/dashboardDatabase';
 
@@ -17,6 +18,7 @@ export function DatabaseAccess({ children }: {
   const [userId, setUserId] = useState<string | null | undefined>(undefined);
   const [access, setAccess] = useState<AccessState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const [emailLinkSent, setEmailLinkSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [email, setEmail] = useState('');
@@ -39,7 +41,7 @@ export function DatabaseAccess({ children }: {
     if (!userId) return;
     let active = true;
     setAccess({ status: 'loading' });
-    loadDatabaseDashboard(userId).then(
+    loadDatabaseDashboard().then(
       (database) => { if (active) setAccess({ status: 'ready', database, userId }); },
       (error: Error) => { if (active) setAccess({ status: 'error', message: error.message }); },
     );
@@ -86,6 +88,25 @@ export function DatabaseAccess({ children }: {
     }
   };
 
+  const sendEmailLink = async () => {
+    if (!dashboardDatabase || busy) return;
+    setAuthError('');
+    setEmailLinkSent(false);
+    setBusy(true);
+    try {
+      const { error } = await dashboardDatabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: { emailRedirectTo: window.location.origin + '/' },
+      });
+      if (error) throw error;
+      setEmailLinkSent(true);
+    } catch {
+      setAuthError('Tautan masuk belum berhasil dikirim. Periksa alamat email dan coba lagi.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const showResetForm = (show: boolean) => {
     setAuthError('');
     setIsRequestingReset(show);
@@ -127,7 +148,7 @@ export function DatabaseAccess({ children }: {
       <>
         <div className="flex flex-wrap items-center justify-end gap-3 bg-light-surface-container-lowest px-4 py-2 text-sm">
           {authError && <span role="alert">{authError}</span>}
-          <span>Supabase · {access.database.role === 'editor' ? 'Akses impor' : 'Akses lihat'}</span>
+          <span>Supabase · {roleNames[access.database.role]}</span>
           <details key={String(isRecoverySession)} open={isRecoverySession || undefined}>
             <summary className="cursor-pointer font-semibold text-brand-teal">Atur kata sandi</summary>
             <form onSubmit={updatePassword} className="flex flex-wrap items-end gap-2 py-2">
@@ -181,6 +202,14 @@ export function DatabaseAccess({ children }: {
                 ? busy ? 'Sedang mengirim…' : 'Kirim tautan pemulihan'
                 : busy ? 'Sedang masuk…' : 'Masuk'}
             </button>
+            {!isRequestingReset && (
+              <button type="button" onClick={sendEmailLink} disabled={busy || !email.trim()}
+                className="rounded border border-light-outline-variant px-3 py-2 text-brand-teal disabled:opacity-50">
+                Masuk lewat email
+              </button>
+            )}
+            {emailLinkSent && <p role="status">Cek email untuk membuka tautan masuk.</p>}
+
             <button type="button" disabled={busy} onClick={() => showResetForm(!isRequestingReset)} className="self-start text-brand-teal">
               {isRequestingReset ? 'Kembali ke login' : 'Atur ulang kata sandi'}
             </button>
