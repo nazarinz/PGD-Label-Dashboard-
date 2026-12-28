@@ -5,7 +5,26 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  // The Vercel integration supplies server and browser keys together.
+  // Expose only the project URL and publishable key to the Vite client.
+  const define: Record<string, string> = {};
+  if (process.env.VERCEL_ENV === 'production') {
+    const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL)?.trim().replace(/\/$/, '');
+    const key = (process.env.SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY)?.trim();
+
+    if (url !== 'https://seqnctingiqwyrjucefd.supabase.co') {
+      throw new Error('Expected PGD Label Dashboard System in the Vercel Supabase integration.');
+    }
+    if (!key?.startsWith('sb_publishable_')) {
+      throw new Error('Missing Supabase publishable key for Production.');
+    }
+    define['import.meta.env.VITE_SUPABASE_URL'] = JSON.stringify(url);
+    define['import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY'] = JSON.stringify(key);
+  }
   return {
+    define,
     plugins: [
       react(),
       tailwindcss(),
