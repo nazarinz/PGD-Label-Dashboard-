@@ -1,3 +1,4 @@
+import { estimatePoddQueueRisk, excludeKnownSupplierLabels } from '../utils/printQueue';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CAPACITY_LIMIT_DAYS,
@@ -12,6 +13,11 @@ import {
   INITIAL_UPLOAD_HISTORY,
 } from '../data/initialData';
 import { User } from 'firebase/auth';
+import {
+  canImportForRole, dashboardRpc, finishTrackingUpload, loadDatabaseDashboard,
+  prepareTrackingUpload, saveDatabaseDashboard, type DatabaseDashboard,
+  type DatabaseRole, type TrackingUploadAttempt,
+} from '../services/dashboardDatabase';
 import {
   getAccessToken,
   googleLogout,
@@ -63,7 +69,7 @@ const STORAGE_KEY = 'label_print_control_state_v2';
 const ORDERS_STORAGE_KEY = 'label_print_control_orders_v2';
 const LEGACY_STORAGE_KEYS = ['label_print_control_state_v1', 'label_print_control_orders_v1'];
 
-interface PersistedState {
+export interface PersistedState {
   orders: TrackingOrder[];
   printerGroups: PrinterGroupSummary[];
   dailyOutputs: DailyOutputRecord[];
@@ -96,6 +102,12 @@ interface ControlSystemContextValue extends PersistedState {
   toast: ToastMessage | null;
   dismissToast: () => void;
   showToast: (text: string, tone?: 'success' | 'warning' | 'info') => void;
+  canImport: boolean;
+  saveCsCorrections: (corrections: Record<string, 'Y' | 'N'>) => Promise<void>;
+  canManageOperations: boolean;
+  poddQueueRisk: ReadonlyMap<PrinterGroupId, number>;
+  databaseRole?: DatabaseRole;
+  usesSupabase: boolean;
   // Google Sheets sync state & actions
   googleUser: User | null;
   hasSheetsAccessToken: boolean;
@@ -145,9 +157,9 @@ interface ControlSystemContextValue extends PersistedState {
   reallocateGroupCapacity: (fromGroup: PrinterGroupId, toGroup: PrinterGroupId, amountPrs: number) => void;
   addDailyOutputEntry: (group: PrinterGroupId, addedPrs: number, downtimeMinutes: number, note: string) => void;
   updateDailyLossReason: (isoDate: string, targetType: 'pic' | 'group', targetId: string, reason: string) => void;
-  importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult) => Promise<void>;
-  importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult) => Promise<void>;
-  importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult) => Promise<void>;
+  importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult, fileSha256?: string) => Promise<void>;
+  importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult, fileSha256?: string) => Promise<void>;
+  importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult, fileSha256?: string) => Promise<void>;
   importPythonBundle: (filename: string, bundle: PythonDashboardBundle) => Promise<void>;
   uploadTrackingReport: (filename: string, rowCount: number) => void;
   resetAllData: () => void;
@@ -239,6 +251,10 @@ function loadInitialState(): PersistedState {
   } catch {
     // Ignore invalid storage
   }
+  return createInitialState();
+}
+
+function createInitialState(): PersistedState {
   return {
     orders: INITIAL_ORDERS,
     printerGroups: INITIAL_PRINTER_GROUPS,
@@ -274,10 +290,18 @@ const EMPTY_DAILY_OUTPUT: DailyOutputRecord = {
   byGroup: { ADTP: 0, 'Snap 700': 0, 'Snap 500': 0, RFID: 0 },
 };
 
-export function ControlSystemProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedState>(loadInitialState);
-  const [activeSection, setActiveSection] = useState<NavSectionId>('executive-dashboard');
-  const [selectedPicId, setSelectedPicId] = useState<string>(() => state.pics[0]?.id ?? '');
+export function ControlSystemProvider({ children, database }: {
+  children: React.ReactNode;
+  database?: DatabaseDashboard;
+}) {
+  const [state, setState] = useState<PersistedState>(() =>
+    database ? database.payload ?? createInitialState() : loadInitialState()
+  );
+  const databaseRevision = useRef(database?.revision ?? 0);
+  const databaseWritePending = useRef(false);
+  const trackingAttempts = useRef(new Map<string, TrackingUploadAttempt>());
+  const [activeSection, setActiveSection] = useState<NavSectionId>(database?.role === 'pic' ? 'mode-pic' : 'executive-dashboard');
+  const [selectedPicId, setSelectedPicId] = useState<string>(() => database?.picId ?? state.pics[0]?.id ?? '');
   const [labelCategoryFilter, setLabelCategoryFilter] = useState<'Semua' | LabelCategoryKey>('Semua');
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -301,6 +325,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
   // Persist operational settings separately from large tracking orders so quota limits never corrupt core settings
   useEffect(() => {
+    if (database) return;
     try {
       const { orders: _orders, ...coreState } = state;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(coreState));
@@ -312,7 +337,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     } catch {
       // Ignore quota errors if Excel upload exceeds ~5MB browser localStorage cap (Google Sheets holds full rows)
     }
-  }, [state]);
+  }, [state, database]);
 
   useEffect(() => {
     const unsubscribe = initGoogleAuth((user) => {
@@ -349,13 +374,18 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
   const effectiveOrders = useMemo(
     () =>
       state.orders.map((o) =>
-        projectOrderForPriorityBasis(o, state.priorityDateBasis, {
+        projectOrderForPriorityBasis(excludeKnownSupplierLabels(o), state.priorityDateBasis, {
           workdayMode: true,
           holidayIsoSet,
           referenceIso: todayIso,
         })
       ),
     [state.orders, state.priorityDateBasis, holidayIsoSet, todayIso]
+  );
+
+  const poddQueueRisk = useMemo(
+    () => estimatePoddQueueRisk(effectiveOrders, state.printerGroups, todayIso, holidayIsoSet),
+    [effectiveOrders, state.printerGroups, todayIso, holidayIsoSet],
   );
 
   const addHoliday = (isoDate: string, label: string) => {
@@ -779,7 +809,53 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       ? Math.round((yesterdayRecord.outputPrs / yesterdayRecord.targetPrs) * 100)
       : 0;
 
-  const assignPicToOrder = (orderId: string, picId: string) => {
+  const runDatabaseWrite = async (write: () => Promise<void>) => {
+    if (databaseWritePending.current) throw new Error('Tunggu sampai penyimpanan sebelumnya selesai.');
+    databaseWritePending.current = true;
+    try {
+      await write();
+    } finally {
+      databaseWritePending.current = false;
+    }
+  };
+
+  const commitOperation = async (
+    action: string, entityId: string, collection: 'orders' | 'materials' | 'dailyOutputs',
+    apply: (previous: PersistedState) => PersistedState,
+  ) => {
+    try {
+      if (database) {
+        await runDatabaseWrite(async () => {
+          const next = apply(stateRef.current);
+          const entity = collection === 'orders' ? next.orders.find((order) => order.id === entityId)
+            : collection === 'materials' ? next.materials.find((item) => item.code === entityId)
+            : next.dailyOutputs.find((day) => day.isoDate === entityId);
+          const related = action === 'daily_output_recorded'
+            ? { dailyOutputs: next.dailyOutputs, printerGroups: next.printerGroups,
+                ...(databaseRevision.current === 0 ? { initial: next } : {}) }
+            : action === 'cs_approved' ? { adjustments: next.adjustments }
+            : ['print_progress', 'order_completed', 'label_printed'].includes(action)
+              ? { printerGroups: next.printerGroups, dailyOutputs: next.dailyOutputs, pics: next.pics, adjustments: next.adjustments }
+              : {};
+          databaseRevision.current = await dashboardRpc<number>('pgd_apply_dashboard_action', {
+            p_expected_revision: databaseRevision.current, p_entity_id: entityId,
+            p_action: action, p_patch: { entity, ...related },
+          });
+          stateRef.current = next;
+          setState(next);
+        });
+      } else {
+        setState(apply);
+      }
+      if (sheetConfig) setHasUnsyncedSheetChanges(true);
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Perubahan belum tersimpan.', 'warning');
+      return false;
+    }
+  };
+
+  const assignPicToOrder = async (orderId: string, picId: string) => {
     const pic = state.pics.find((p) => p.id === picId);
     const existing = state.orders.find((o) => o.id === orderId);
     if (!pic || !existing) return;
@@ -802,15 +878,14 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       ),
     };
 
-    setState((prev) => ({
+    if (!await commitOperation('pic_assigned', orderId, 'orders', (prev) => ({
       ...prev,
       orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
-    }));
-    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    }))) return;
     showToast(`Order dialokasikan ke ${pic.name} (${pic.primaryGroup}).`, 'success');
   };
 
-  const assignPicToLabelComponent = (
+  const assignPicToLabelComponent = async (
     orderId: string,
     category: LabelCategoryKey,
     picId: string
@@ -837,18 +912,20 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       ),
     };
 
-    setState((prev) => ({
+    if (!await commitOperation('label_pic_assigned', orderId, 'orders', (prev) => ({
       ...prev,
       orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
-    }));
-    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    }))) return;
     showToast(`${category} PO ${existing.poNumber} dialokasikan ke ${pic.name} (${pic.primaryGroup}).`, 'success');
   };
 
-  const logOrderProgress = (orderId: string, addedPrs: number, picId?: string) => {
-    if (addedPrs <= 0) return;
+  const logOrderProgress = async (
+    orderId: string, addedPrs: number, picId?: string,
+    completedBreakdown?: TrackingOrder['labelBreakdown'],
+  ) => {
+    if (addedPrs < 0 || (addedPrs === 0 && !completedBreakdown)) return;
     const order = state.orders.find((o) => o.id === orderId);
-    if (!order) return;
+    if (!order || order.status === 'Selesai' || order.csReady === 'N') return;
 
     if (picId) {
       const actingPic = state.pics.find((p) => p.id === picId);
@@ -865,16 +942,17 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     }
 
     const remainingBefore = Math.max(0, order.qtyPrs - order.printedPrs);
-    const appliedPrs = Math.min(addedPrs, remainingBefore > 0 ? remainingBefore : addedPrs);
+    const appliedPrs = Math.min(addedPrs, remainingBefore);
     const nextPrinted = Math.min(order.qtyPrs, order.printedPrs + appliedPrs);
-    const completedNow = nextPrinted >= order.qtyPrs && order.status !== 'Selesai';
+    const completedNow = nextPrinted >= order.qtyPrs;
 
-    setState((prev) => {
+    if (!await commitOperation(completedBreakdown ? 'order_completed' : 'print_progress', orderId, 'orders', (prev) => {
       const updatedOrders = prev.orders.map((o) => {
         if (o.id !== orderId) return o;
         return {
           ...o,
           printedPrs: nextPrinted,
+          ...(completedBreakdown ? { labelBreakdown: completedBreakdown } : {}),
           status: nextPrinted >= o.qtyPrs ? ('Selesai' as const) : ('Proses Cetak' as const),
         };
       });
@@ -931,7 +1009,6 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
             addedTodayOutputPrs: prev.adjustments.addedTodayOutputPrs + appliedPrs,
           };
 
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
 
       return {
         ...prev,
@@ -941,7 +1018,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
         pics: updatedPics,
         adjustments: nextAdj,
       };
-    });
+    })) return;
 
     showToast(
       `Output ${appliedPrs.toLocaleString('id-ID')} prs disimpan untuk ${order.poNumber}.`,
@@ -949,81 +1026,31 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     );
   };
 
-  const markOrderCompleted = (orderId: string, actingPicId?: string) => {
-    const order = state.orders.find((o) => o.id === orderId);
-    if (!order || order.status === 'Selesai') return;
-    const actingPic = actingPicId ? state.pics.find((p) => p.id === actingPicId) : undefined;
-
-    if (actingPic) {
-      const ownNotReady = (order.labelBreakdown ?? []).filter(
-        (item) => item.status === 'Not ready' && item.printerGroup === actingPic.primaryGroup
-      );
-      if (ownNotReady.length === 0 && order.printerGroup !== actingPic.primaryGroup) {
-        showToast(
-          `Tidak ada label grup ${actingPic.primaryGroup} yang belum selesai pada PO ${order.poNumber}.`,
-          'warning'
-        );
-        return;
-      }
-
-      const printDateStr = new Date().toLocaleDateString('en-US');
-      const updatedBreakdown = (order.labelBreakdown ?? []).map((item) =>
-        item.status === 'Not ready' && item.printerGroup === actingPic.primaryGroup
-          ? { ...item, status: 'Printed' as const, printDate: printDateStr }
-          : item
-      );
-      const remainingNotReady = updatedBreakdown.filter((item) => item.status === 'Not ready').length;
-
-      if (remainingNotReady > 0) {
-        const partialOrder: TrackingOrder = {
-          ...order,
-          labelBreakdown: updatedBreakdown,
-          status: 'Proses Cetak',
-        };
-        setState((prev) => ({
-          ...prev,
-          orders: prev.orders.map((o) => (o.id === orderId ? partialOrder : o)),
-        }));
-        if (sheetConfig) setHasUnsyncedSheetChanges(true);
-        showToast(
-          `Komponen grup ${actingPic.primaryGroup} PO ${order.poNumber} selesai; label grup lain masih menunggu PIC-nya.`,
-          'success'
-        );
-        return;
-      }
-
-      setState((prev) => ({
+  const markOrderCompleted = async (orderId: string, actingPicId?: string) => {
+    const order = state.orders.find((item) => item.id === orderId);
+    if (!order || order.status === 'Selesai' || order.csReady === 'N') return;
+    const actor = actingPicId ? state.pics.find((pic) => pic.id === actingPicId) : undefined;
+    const printDate = new Date().toLocaleDateString('en-US');
+    const labelBreakdown = order.labelBreakdown.map((label) =>
+      label.status === 'Not ready' && (!actor
+        || (label.printerGroup === actor.primaryGroup
+          && (!label.assignedPicId || label.assignedPicId === actor.id)))
+        ? { ...label, status: 'Printed' as const, printDate } : label
+    );
+    if (labelBreakdown.some((label) => label.status === 'Not ready')) {
+      if (labelBreakdown.every((label, i) => label === order.labelBreakdown[i])) return;
+      if (!await commitOperation('order_completed', orderId, 'orders', (prev) => ({
         ...prev,
-        orders: prev.orders.map((o) =>
-          o.id === orderId ? { ...o, labelBreakdown: updatedBreakdown } : o
-        ),
-      }));
-      const remaining = Math.max(0, order.qtyPrs - order.printedPrs);
-      logOrderProgress(orderId, remaining > 0 ? remaining : order.qtyPrs, actingPicId);
+        orders: prev.orders.map((item) => item.id === orderId
+          ? { ...item, labelBreakdown, status: 'Proses Cetak' } : item),
+      }))) return;
+      showToast('Label yang ditugaskan telah diselesaikan. Label lain masih menunggu PIC.', 'success');
       return;
     }
-
-    const printDateStr = new Date().toLocaleDateString('en-US');
-    setState((prev) => ({
-      ...prev,
-      orders: prev.orders.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              labelBreakdown: (o.labelBreakdown ?? []).map((item) =>
-                item.status === 'Not ready'
-                  ? { ...item, status: 'Printed' as const, printDate: printDateStr }
-                  : item
-              ),
-            }
-          : o
-      ),
-    }));
-    const remaining = Math.max(0, order.qtyPrs - order.printedPrs);
-    logOrderProgress(orderId, remaining > 0 ? remaining : order.qtyPrs);
+    await logOrderProgress(orderId, Math.max(0, order.qtyPrs - order.printedPrs), actingPicId, labelBreakdown);
   };
 
-  const markLabelComponentPrinted = (
+  const markLabelComponentPrinted = async (
     orderId: string,
     category: LabelCategoryKey,
     actingPicId?: string
@@ -1056,11 +1083,10 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       printedPrs: remainingNotReady === 0 ? order.qtyPrs : order.printedPrs,
     };
 
-    setState((prev) => ({
+    if (!await commitOperation('label_printed', orderId, 'orders', (prev) => ({
       ...prev,
       orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
-    }));
-    if (sheetConfig) setHasUnsyncedSheetChanges(true);
+    }))) return;
 
     showToast(
       `${category} (${comp.itemCode}) PO ${order.poNumber} ditandai Printed.`,
@@ -1068,32 +1094,32 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     );
   };
 
-  const escalateOrResolveCs = (orderId: string, action: 'approve' | 'escalate') => {
+  const escalateOrResolveCs = async (orderId: string, action: 'approve' | 'escalate') => {
     const order = state.orders.find((o) => o.id === orderId);
     if (!order) return;
 
+    if (order.csReady !== 'N') return;
     if (action === 'escalate') {
       const updatedOrder: TrackingOrder = {
         ...order,
-        notes: 'Dieskalasi ke CS Lead (Target respons < 2 jam)',
+        notes: [order.notes, 'Dieskalasi ke CS Lead'].filter(Boolean).join(' · '),
       };
-      setState((prev) => ({
+      if (!await commitOperation('cs_escalated', orderId, 'orders', (prev) => ({
         ...prev,
         orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
-      }));
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
-      showToast(`Eskalasi CS dikirim untuk ${order.poNumber} (${order.buyer}).`, 'warning');
+      }))) return;
+      showToast(`Eskalasi CS dicatat untuk ${order.poNumber} (${order.buyer}).`, 'warning');
       return;
     }
 
     const updatedOrder: TrackingOrder = {
       ...order,
       csReady: 'Y',
-      status: 'Antre',
-      notes: 'Artwork CS disetujui — siap cetak',
+      status: order.status === 'Hambatan CS' ? 'Antre' : order.status,
+      notes: [order.notes, 'Artwork CS disetujui'].filter(Boolean).join(' · '),
     };
 
-    setState((prev) => {
+    if (!await commitOperation('cs_approved', orderId, 'orders', (prev) => {
       const nextAdj =
         order.csReady === 'N'
           ? {
@@ -1103,23 +1129,22 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
             }
           : prev.adjustments;
 
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
 
       return {
         ...prev,
         orders: prev.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
         adjustments: nextAdj,
       };
-    });
+    })) return;
     showToast(`CS = Y disetujui untuk ${order.poNumber}. Order siap cetak.`, 'success');
   };
 
-  const flagOrderHambatan = (
+  const flagOrderHambatan = async (
     orderId: string,
     type: 'Hambatan CS' | 'Hambatan Material',
     note: string
   ) => {
-    setState((prev) => {
+    if (!await commitOperation('blocker_reported', orderId, 'orders', (prev) => {
       const nextOrders = prev.orders.map((o) =>
         o.id === orderId
           ? {
@@ -1130,39 +1155,36 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
             }
           : o
       );
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
-      return { ...prev, orders: nextOrders };
-    });
+        return { ...prev, orders: nextOrders };
+    })) return;
     showToast(`Kendala (${type}) dilaporkan ke Planner.`, 'warning');
   };
 
-  const requestMaterialRestock = (materialCode: string) => {
-    setState((prev) => {
+  const requestMaterialRestock = async (materialCode: string) => {
+    if (!await commitOperation('stock_requested', materialCode, 'materials', (prev) => {
       const nextMaterials = prev.materials.map((m) =>
         m.code === materialCode ? { ...m, restockRequested: true } : m
       );
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
-      return { ...prev, materials: nextMaterials };
-    });
+        return { ...prev, materials: nextMaterials };
+    })) return;
     showToast(`PR restock dibuat untuk ${materialCode}.`, 'info');
   };
 
-  const receiveMaterialRestock = (materialCode: string, addedQty: number) => {
+  const receiveMaterialRestock = async (materialCode: string, addedQty: number) => {
     if (addedQty <= 0) return;
-    setState((prev) => {
+    if (!await commitOperation('stock_received', materialCode, 'materials', (prev) => {
       const nextMaterials = prev.materials.map((m) => {
         if (m.code !== materialCode) return m;
         const nextStock = m.stockQty + addedQty;
         return {
           ...m,
           stockQty: nextStock,
-          daysRemaining: Number((nextStock / m.dailyBurn).toFixed(1)),
+          daysRemaining: m.dailyBurn > 0 ? Number((nextStock / m.dailyBurn).toFixed(1)) : m.daysRemaining,
           restockRequested: false,
         };
       });
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
-      return { ...prev, materials: nextMaterials };
-    });
+        return { ...prev, materials: nextMaterials };
+    })) return;
     showToast(`Stok ${materialCode} bertambah +${addedQty.toLocaleString('id-ID')}.`, 'success');
   };
 
@@ -1289,12 +1311,101 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     showToast(trimmed ? `Catatan loss (${trimmed}) disimpan.` : 'Catatan loss dihapus.', 'info');
   };
 
-  const importParsedTrackingReport = async (filename: string, parsed: ParsedTrackingResult) => {
+  const commitImport = async (
+    apply: (current: PersistedState) => PersistedState,
+    fileSha256?: string,
+    kind?: 'tracking' | 'daily',
+  ) => {
+    const previousUpload = fileSha256
+      ? stateRef.current.uploadHistory.find((entry) => entry.fileSha256 === fileSha256)
+      : undefined;
+    if (previousUpload) {
+      throw new Error(`File Excel ini sudah diunggah sebagai “${previousUpload.filename}”.`);
+    }
+    const incoming = apply(stateRef.current).uploadHistory[0];
+    const legacyDuplicate = stateRef.current.uploadHistory.find((entry) =>
+      !entry.fileSha256 && entry.status === 'Sukses' && entry.filename === incoming.filename
+        && entry.rowsProcessed === incoming.rowsProcessed,
+    );
+    if (legacyDuplicate) {
+      throw new Error(`Riwayat sudah mencatat “${legacyDuplicate.filename}” dengan jumlah baris yang sama.`);
+    }
+    if (!database) {
+      setState(apply);
+      return;
+    }
+    if (!canImportForRole(database.role)) throw new Error('Akun ini memiliki akses lihat saja.');
+    await runDatabaseWrite(async () => {
+      const next = apply(stateRef.current);
+      const upload = next.uploadHistory[0];
+      if (kind === 'tracking') {
+        const key = fileSha256 ?? `${upload.filename}:${next.orders.length}`;
+        let attempt = trackingAttempts.current.get(key);
+        if (!attempt || attempt.revision !== databaseRevision.current || !fileSha256) {
+          attempt = prepareTrackingUpload(databaseRevision.current, next.orders, upload);
+          trackingAttempts.current.set(key, attempt);
+        }
+        next.uploadHistory[0] = attempt.upload;
+        try {
+          databaseRevision.current = await finishTrackingUpload(attempt, next, database.payload === null);
+        } catch (error) {
+          const latest = await loadDatabaseDashboard().catch(() => null);
+          const committed = latest?.payload?.uploadHistory.some((entry) =>
+            entry.id === attempt.upload.id || Boolean(fileSha256 && entry.fileSha256 === fileSha256),
+          );
+          if (!committed || !latest?.payload) {
+            if (attempt.confirmed === attempt.parts.length && (error as {code?: string})?.code !== 'PT409') {
+              throw new Error('Semua baris sudah diterima. Klik Lanjutkan Impor Tracking untuk menyelesaikan penyimpanan.');
+            }
+            throw error;
+          }
+          databaseRevision.current = latest.revision;
+          Object.assign(next, latest.payload);
+        }
+        trackingAttempts.current.delete(key);
+      } else if (kind === 'daily' && database.payload) {
+        const { dailyOutputs, pics, adjustments } = next;
+        databaseRevision.current = await dashboardRpc<number>('pgd_import_daily_output', {
+          p_expected_revision: databaseRevision.current, p_patch: { dailyOutputs, pics, adjustments }, p_upload: upload,
+        });
+      } else {
+        databaseRevision.current = await saveDatabaseDashboard(databaseRevision.current, next);
+      }
+      stateRef.current = next;
+      setState(next);
+    });
+  };
+
+  const saveCsCorrections = async (corrections: Record<string, 'Y' | 'N'>) => {
+    if (!database || !['super_user', 'manager'].includes(database.role)) {
+      throw new Error('Akun ini tidak memiliki akses koreksi CS.');
+    }
+    await runDatabaseWrite(async () => {
+      const result = await dashboardRpc<number>('pgd_save_tracking_cs_corrections', {
+        p_expected_revision: databaseRevision.current, p_corrections: corrections,
+      });
+      databaseRevision.current = result;
+      try {
+        const dashboard = await loadDatabaseDashboard();
+        if (dashboard.payload) {
+          databaseRevision.current = dashboard.revision;
+          stateRef.current = dashboard.payload;
+          setState(dashboard.payload);
+          return;
+        }
+      } catch {
+        throw new Error('Koreksi tersimpan. Muat ulang dashboard untuk melihat hasilnya.');
+      }
+    });
+  };
+
+  const importParsedTrackingReport = async (filename: string, parsed: ParsedTrackingResult, fileSha256?: string) => {
     const now = new Date();
     const dateShort = formatShortDateId(now);
     const newEntry: UploadHistoryItem = {
       id: `upl-${Date.now()}`,
       filename,
+      fileSha256,
       uploadedAt: formatUploadTimestampId(now),
       reportDateLabel: dateShort,
       rowsProcessed: parsed.summary.totalRows,
@@ -1343,13 +1454,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
     const enrichedOrders = parsed.orders.map((o) => enrichOrderWithDefaultPics(o, state.pics));
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       orders: enrichedOrders,
       printerGroups: nextPrinterGroups,
       uploadHistory: [newEntry, ...prev.uploadHistory],
       adjustments: nextAdjustments,
-    }));
+    }), fileSha256, 'tracking');
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1365,12 +1476,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     );
   };
 
-  const importDailyOutputReport = async (filename: string, parsed: ParsedDailyOutputResult) => {
+  const importDailyOutputReport = async (filename: string, parsed: ParsedDailyOutputResult, fileSha256?: string) => {
     const now = new Date();
     const dateShort = formatShortDateId(now);
     const newEntry: UploadHistoryItem = {
       id: `upl-daily-${Date.now()}`,
       filename,
+      fileSha256,
       uploadedAt: formatUploadTimestampId(now),
       reportDateLabel: parsed.latestDateLabel,
       rowsProcessed: parsed.rowCount,
@@ -1414,13 +1526,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       addedTodayOutputPrs: latestDay?.outputPrs ?? state.adjustments.addedTodayOutputPrs,
     };
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       dailyOutputs: parsed.dailyOutputs,
       pics: nextPics,
       uploadHistory: [newEntry, ...prev.uploadHistory],
       adjustments: nextAdjustments,
-    }));
+    }), fileSha256, 'daily');
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1438,12 +1550,14 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
 
   const importPrinterMaterialReport = async (
     filename: string,
-    parsed: ParsedPrinterMaterialResult
+    parsed: ParsedPrinterMaterialResult,
+    fileSha256?: string
   ) => {
     const now = new Date();
     const newEntry: UploadHistoryItem = {
       id: `upl-mat-${Date.now()}`,
       filename,
+      fileSha256,
       uploadedAt: formatUploadTimestampId(now),
       reportDateLabel: formatShortDateId(now),
       rowsProcessed: parsed.materials.length + parsed.pics.length,
@@ -1480,13 +1594,13 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       };
     });
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       materials: nextMaterials,
       pics: nextPics,
       printerGroups: nextGroups,
       uploadHistory: [newEntry, ...prev.uploadHistory],
-    }));
+    }), fileSha256);
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);
@@ -1529,7 +1643,7 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
       hasUploadedLiveTracking: true,
     };
 
-    setState((prev) => ({
+    await commitImport((prev) => ({
       ...prev,
       orders: enrichedBundleOrders,
       printerGroups: nextPrinterGroups,
@@ -1623,6 +1737,12 @@ export function ControlSystemProvider({ children }: { children: React.ReactNode 
     setLabelCategoryFilter,
     toast,
     dismissToast,
+    saveCsCorrections,
+    canImport: !database || canImportForRole(database.role),
+    canManageOperations: !database || database.role === 'supervisor' || canImportForRole(database.role),
+    databaseRole: database?.role,
+    poddQueueRisk,
+    usesSupabase: Boolean(database),
     showToast,
     googleUser,
     hasSheetsAccessToken,

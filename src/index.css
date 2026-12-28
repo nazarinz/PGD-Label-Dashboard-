@@ -2,83 +2,83 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 @theme {
-  --color-brand-teal: #2DD4BF;
-  --color-on-brand-teal: #0C0E12;
+  --color-brand-teal: #08776c;
+  --color-on-brand-teal: #ffffff;
 
-  --color-status-critical: #EF4444;
-  --color-on-status-critical: #FFFFFF;
-  --color-status-critical-container: #2D161B;
-  --color-on-status-critical-container: #FCA5A5;
+  --color-status-critical: #a63342;
+  --color-on-status-critical: #ffffff;
+  --color-status-critical-container: #fcecef;
+  --color-on-status-critical-container: #8e2636;
 
-  --color-status-warning: #F59E0B;
-  --color-on-status-warning: #0C0E12;
-  --color-status-warning-container: #2C2214;
-  --color-on-status-warning-container: #FCD34D;
+  --color-status-warning: #8b5213;
+  --color-on-status-warning: #ffffff;
+  --color-status-warning-container: #fff1dd;
+  --color-on-status-warning-container: #74400b;
 
-  --color-status-safe: #10B981;
-  --color-on-status-safe: #0C0E12;
-  --color-status-safe-container: #122923;
-  --color-on-status-safe-container: #6EE7B7;
+  --color-status-safe: #16704f;
+  --color-on-status-safe: #ffffff;
+  --color-status-safe-container: #e5f4ed;
+  --color-on-status-safe-container: #12563d;
 
-  --color-status-normal: #38BDF8;
-  --color-on-status-normal: #0C0E12;
-  --color-status-normal-container: #142536;
-  --color-on-status-normal-container: #7DD3FC;
+  --color-status-normal: #285e91;
+  --color-on-status-normal: #ffffff;
+  --color-status-normal-container: #e8f1fb;
+  --color-on-status-normal-container: #224f79;
 
-  --color-chart-critical: #EF4444;
-  --color-chart-warning: #F59E0B;
-  --color-chart-safe: #10B981;
-  --color-chart-normal: #38BDF8;
+  --color-chart-critical: #c5616c;
+  --color-chart-warning: #c59049;
+  --color-chart-safe: #278c77;
+  --color-chart-normal: #4786b4;
 
-  --color-group-snap500: #34D399;
-  --color-group-snap700: #FB923C;
-  --color-group-adtp: #38BDF8;
-  --color-group-rfid: #E879F9;
+  --color-group-snap500: #328d73;
+  --color-group-snap700: #b87d3a;
+  --color-group-adtp: #4c83a9;
+  --color-group-rfid: #8664a7;
 
-  --color-light-primary: #2DD4BF;
-  --color-light-on-primary: #0C0E12;
-  --color-light-primary-container: #142B2D;
-  --color-light-on-primary-container: #5EEAD4;
-  --color-light-secondary: #8E9BAE;
-  --color-light-on-secondary: #0C0E12;
-  --color-light-secondary-container: #1C222D;
-  --color-light-on-secondary-container: #F0F3F8;
-  --color-light-tertiary: #FB923C;
-  --color-light-on-tertiary: #0C0E12;
-  --color-light-tertiary-container: #2C2017;
-  --color-light-on-tertiary-container: #FDBA74;
-  --color-light-error: #EF4444;
-  --color-light-on-error: #FFFFFF;
-  --color-light-error-container: #2D161B;
-  --color-light-on-error-container: #FCA5A5;
+  --color-light-primary: #08776c;
+  --color-light-on-primary: #ffffff;
+  --color-light-primary-container: #d9f2ea;
+  --color-light-on-primary-container: #104b43;
+  --color-light-secondary: #516173;
+  --color-light-on-secondary: #ffffff;
+  --color-light-secondary-container: #e5edf3;
+  --color-light-on-secondary-container: #26374c;
+  --color-light-tertiary: #8b5213;
+  --color-light-on-tertiary: #ffffff;
+  --color-light-tertiary-container: #fff1dd;
+  --color-light-on-tertiary-container: #74400b;
+  --color-light-error: #a63342;
+  --color-light-on-error: #ffffff;
+  --color-light-error-container: #fcecef;
+  --color-light-on-error-container: #8e2636;
 
-  --color-light-background: #0C0E12;
-  --color-light-on-background: #F0F3F8;
-  --color-light-surface: #0C0E12;
-  --color-light-surface-dim: #080A0D;
-  --color-light-surface-bright: #1C222D;
-  --color-light-surface-container-lowest: #141820;
-  --color-light-surface-container-low: #1C222D;
-  --color-light-surface-container: #232B38;
-  --color-light-surface-container-high: #2A3342;
-  --color-light-surface-container-highest: #323D4F;
-  --color-light-on-surface: #F0F3F8;
-  --color-light-surface-variant: #1C222D;
-  --color-light-on-surface-variant: #8E9BAE;
-  --color-light-outline: #4B5565;
-  --color-light-outline-variant: #232B38;
-  --color-light-inverse-surface: #F0F3F8;
-  --color-light-inverse-on-surface: #0C0E12;
-  --color-light-inverse-primary: #0B5D57;
+  --color-light-background: #f2f5f8;
+  --color-light-on-background: #182b3a;
+  --color-light-surface: #f2f5f8;
+  --color-light-surface-dim: #e7edf2;
+  --color-light-surface-bright: #ffffff;
+  --color-light-surface-container-lowest: #ffffff;
+  --color-light-surface-container-low: #edf3f6;
+  --color-light-surface-container: #e5edf2;
+  --color-light-surface-container-high: #dce7ee;
+  --color-light-surface-container-highest: #d2e0e9;
+  --color-light-on-surface: #182b3a;
+  --color-light-surface-variant: #e7eef3;
+  --color-light-on-surface-variant: #4c6070;
+  --color-light-outline: #8296a4;
+  --color-light-outline-variant: #d7e2e9;
+  --color-light-inverse-surface: #172f40;
+  --color-light-inverse-on-surface: #edf6fc;
+  --color-light-inverse-primary: #76dfcb;
 
-  --font-kpi: "Syne", sans-serif;
-  --font-headline: "Syne", sans-serif;
-  --font-pic: "Syne", sans-serif;
-  --font-title: "Syne", sans-serif;
+  --font-kpi: "Manrope", "Plus Jakarta Sans", sans-serif;
+  --font-headline: "Manrope", "Plus Jakarta Sans", sans-serif;
+  --font-pic: "Manrope", "Plus Jakarta Sans", sans-serif;
+  --font-title: "Manrope", "Plus Jakarta Sans", sans-serif;
   --font-body: "Plus Jakarta Sans", sans-serif;
   --font-label: "Plus Jakarta Sans", sans-serif;
   --font-mono-num: "JetBrains Mono", monospace;
@@ -270,3 +270,37 @@
   opacity: 8%;
 }
 
+
+
+.pgd-navigation {
+  color: #e3edf4;
+  background: #142e40;
+  border-color: #294558;
+}
+.pgd-nav-link {
+  color: #c3d4df;
+}
+.pgd-nav-link:hover {
+  color: #fff;
+  background: #1e4054;
+}
+.pgd-nav-link[aria-current="page"] {
+  color: #e4fff7;
+  background: #20534f;
+  box-shadow: inset 3px 0 #75d5bd;
+  font-weight: 700;
+}
+.pgd-nav-count {
+  color: #ffd6da;
+  background: #603740;
+}
+.pgd-page :is(button, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--color-brand-teal);
+  outline-offset: 3px;
+}
+.pgd-summary-card {
+  min-width: 0;
+  border: 1px solid var(--color-light-outline-variant);
+  border-radius: 14px;
+  background: var(--color-light-surface-container-lowest);
+}

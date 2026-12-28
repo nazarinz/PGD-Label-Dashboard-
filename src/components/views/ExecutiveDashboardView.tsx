@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  CAPACITY_LIMIT_DAYS,
   DAILY_CAPACITY_TARGET_PRS,
   useControlSystem,
 } from '../../context/ControlSystemContext';
@@ -10,25 +9,24 @@ import {
   LABEL_CATEGORIES,
   TODAY_LABEL,
 } from '../../data/initialData';
-import { LabelCategoryKey } from '../../types';
-import { PriorityBasisToggle } from '../PriorityBasisToggle';
+import type { LabelCategoryKey, NavSectionId } from '../../types';
+import { NavIcon, type NavIconName } from '../NavIcon';
 import { estimateClearanceCalendarDate } from '../../utils/workCalendar';
 
 export function ExecutiveDashboardView() {
   const {
     setActiveSection,
+    canImport,
     priorityBasisLabel,
     effectiveOnTimePct,
     urgentItemCount,
     urgentTotalPrs,
     csBlockedCount,
-    csBlockedPrs,
     materialRiskCount,
     totalBacklogPrs,
     maxClearanceGroup,
-    yesterdayRecord,
-    yesterdayAchievementPct,
     printerGroups,
+    poddQueueRisk,
     dailyOutputs,
     adjustments,
     orders,
@@ -39,7 +37,6 @@ export function ExecutiveDashboardView() {
     todayIso,
     todayCalendarStatus,
     holidayIsoSet,
-    workingDaysPerWeek,
   } = useControlSystem();
 
   const hasAnyData =
@@ -52,10 +49,10 @@ export function ExecutiveDashboardView() {
   const [queueUnit, setQueueUnit] = useState<'days' | 'prs'>('days');
   const [hoveredDayIndex, setHoveredDayIndex] = useState<number | null>(null);
   const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null);
-  const [showItemCodeTable, setShowItemCodeTable] = useState<boolean>(true);
+  const [showItemCodeTable, setShowItemCodeTable] = useState<boolean>(false);
 
   const sortedGroups = [...printerGroups].sort((a, b) => b.queueDays - a.queueDays);
-  const maxQueueDays = Math.max(CAPACITY_LIMIT_DAYS + 5, ...sortedGroups.map((g) => g.queueDays));
+  const maxQueueDays = Math.max(1, ...sortedGroups.map((g) => g.queueDays));
   const maxQueuePrs = Math.max(100000, ...sortedGroups.map((g) => g.queuePrs));
 
   const maxOutputScale = 350000;
@@ -143,234 +140,100 @@ export function ExecutiveDashboardView() {
       .sort((a, b) => b.qtyPrs - a.qtyPrs);
   })();
 
+  const latestOutput = dailyOutputs.at(-1);
+  const latestAchievement = latestOutput?.targetPrs ? Math.round(latestOutput.outputPrs / latestOutput.targetPrs * 100) : null;
+  const metrics: { label: string; value: string; detail: string; icon: NavIconName }[] = [
+    { label: 'Order aktif', value: formatIndonesianNumber(adjustments.activeTrackingRows || orders.length),
+      detail: adjustments.trackingDateLabel !== '-' ? `Tracking ${adjustments.trackingDateLabel}` : 'Tracking PO / SO', icon: 'assignment' },
+    { label: `Aman terhadap ${priorityBasisLabel}`, value: orders.length ? `${effectiveOnTimePct}%` : '—',
+      detail: `${formatIndonesianNumber(urgentItemCount)} order mendesak`, icon: 'event_available' },
+    { label: 'Sisa cetak', value: formatIndonesianNumber(totalBacklogPrs),
+      detail: `Pasang · ${printerGroups.length} grup printer`, icon: 'print' },
+    { label: 'Output terakhir', value: latestOutput ? formatIndonesianNumber(latestOutput.outputPrs) : '—',
+      detail: latestOutput ? [latestAchievement !== null && `${latestAchievement}% dari target`, latestOutput.dateLabel, latestOutput.isPartial && 'Berjalan'].filter(Boolean).join(' · ') : 'Belum ada laporan', icon: 'monitoring' },
+  ];
+  const priorities: { section: NavSectionId; title: string; detail: string; icon: NavIconName; count: number; unit: string; color: string }[] = [
+    { section: 'mendesak', title: 'Order mendesak', detail: `${formatIndonesianNumber(urgentTotalPrs)} pasang sisa cetak`,
+      icon: 'schedule', count: urgentItemCount, unit: 'order', color: 'bg-status-critical-container text-on-status-critical-container' },
+    { section: 'special-label', title: 'Menunggu persetujuan CS', detail: `Tenggat ${priorityBasisLabel} dalam 7 hari kerja atau lewat`,
+      icon: 'pending_actions', count: csBlockedCount, unit: 'order', color: 'bg-status-warning-container text-on-status-warning-container' },
+    { section: 'stok-material', title: 'Stok material kritis', detail: 'Persediaan kurang dari 3 hari',
+      icon: 'inventory_2', count: materialRiskCount, unit: 'material', color: 'bg-status-warning-container text-on-status-warning-container' },
+  ];
+
   return (
-    <div className="flex flex-col gap-section">
-      {/* Page Header */}
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md border-b border-light-outline-variant pb-3.5">
+    <div className="flex flex-col gap-5 sm:gap-6">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">
-            Executive Dashboard
+          <p className="mb-1.5 text-sm font-medium text-light-on-surface-variant">{TODAY_LABEL}{!todayCalendarStatus.isWorkday && ` · ${todayCalendarStatus.reason}`}</p>
+          <h1 className="font-headline text-[clamp(1.8rem,4vw,2.6rem)] font-extrabold leading-tight tracking-[-0.045em]">
+            Ringkasan produksi
           </h1>
-          <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-            Status jadwal {priorityBasisLabel}, bottleneck printer, dan prioritas cetak hari ini
-          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-body-sm text-light-on-surface-variant">
-          <PriorityBasisToggle compact />
-          <span aria-hidden="true">·</span>
-          <span>
-            Hari ini: <strong className="text-light-on-surface">{TODAY_LABEL}</strong>
-            {!todayCalendarStatus.isWorkday && (
-              <span className="ml-1.5 text-status-warning font-medium">
-                ({todayCalendarStatus.reason})
-              </span>
-            )}
-          </span>
-          <span aria-hidden="true">·</span>
-          {!hasAnyData ? (
-            <button
-              type="button"
-              onClick={() => setActiveSection('data-update')}
-              className="text-brand-teal hover:underline font-medium whitespace-nowrap"
-            >
-              Belum ada data · Unggah sekarang
-            </button>
-          ) : adjustments.isDataStale ? (
-            <button
-              type="button"
-              onClick={() => setActiveSection('data-update')}
-              className="text-status-warning hover:underline font-medium whitespace-nowrap"
-            >
-              Tracking {adjustments.trackingDateLabel} (Perlu pembaruan)
-            </button>
-          ) : (
-            <span className="text-status-safe font-medium whitespace-nowrap">
-              Tracking {adjustments.trackingDateLabel} (Terbaru)
-            </span>
-          )}
-        </div>
+        {canImport && (
+          <button type="button" onClick={() => setActiveSection('data-update')}
+            className="inline-flex w-fit shrink-0 items-center gap-2 rounded-lg bg-brand-teal px-4 py-2.5 text-sm font-bold text-on-brand-teal hover:bg-[#075e56]">
+            <NavIcon name="upload" /> Unggah laporan
+          </button>
+        )}
       </header>
 
-      {!hasAnyData && (
-        <section
-          aria-label="Belum ada data produksi"
-          className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md"
-        >
-          <div className="flex flex-col gap-1">
-            <h2 className="font-headline text-headline-md text-light-on-surface">
-              Belum ada data yang diunggah
-            </h2>
-            <p className="font-body text-body-sm text-light-on-surface-variant">
-              Unggah file <strong>dashboard_bundle.json</strong> hasil Python ETL atau unggah laporan Excel secara langsung pada menu Update Data untuk menampilkan status belum cetak, kapasitas mesin, dan stok material.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveSection('data-update')}
-            className="inline-flex items-center justify-center px-4 py-2 rounded bg-brand-teal text-on-brand-teal hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap font-label text-label-lg"
-          >
-            Unggah Data Produksi
-          </button>
-        </section>
+      {(!hasAnyData || adjustments.isDataStale) && (
+        <div role="status" className="flex items-center gap-3 rounded-lg bg-status-warning-container px-4 py-3 text-sm text-on-status-warning-container">
+          <NavIcon name="info" />
+          {hasAnyData ? `Tracking terakhir ${adjustments.trackingDateLabel}. Data berusia ${adjustments.trackingDaysOld} hari.`
+            : 'Belum ada laporan produksi.'}
+        </div>
       )}
 
-      {/* Data Freshness Warning Banner (> 3 hari) */}
-      {hasAnyData && adjustments.isDataStale && (
-        <section
-          aria-label="Peringatan pembaruan data tracking"
-          className="border-b border-status-warning/50 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm"
-        >
-          <p className="font-body text-body-sm text-on-status-warning-container">
-            <strong>Data belum diperbarui ({adjustments.trackingDaysOld} hari yang lalu):</strong> Tracking Report terakhir{' '}
-            {adjustments.trackingDateLabel}. Unggah file terbaru agar data belum print dan estimasi {priorityBasisLabel} tetap akurat.
-          </p>
-          <button
-            type="button"
-            onClick={() => setActiveSection('data-update')}
-            className="inline-flex items-center justify-center px-4 py-1.5 rounded bg-status-warning text-on-status-warning hover:opacity-90 transition-opacity shrink-0 whitespace-nowrap font-label text-label-sm"
-          >
-            Unggah Tracking
-          </button>
-        </section>
-      )}
-
-      {/* 1. Hierarki Tertinggi: 3 Kartu Risiko */}
-      <section aria-label="Kartu Risiko Utama" className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
-        <button
-          type="button"
-          onClick={() => setActiveSection('mendesak')}
-          className="text-left group bg-light-surface-container-lowest border border-light-outline-variant hover:border-status-critical rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md h-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal"
-        >
-          <span className="font-label text-label-sm font-semibold text-status-critical">
-            Berisiko Terlambat
-          </span>
-          <div className="flex flex-col gap-gutter-xs">
-            <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-              {formatIndonesianNumber(urgentTotalPrs)} prs
-            </p>
-            <p className="font-body text-body-sm text-light-on-surface-variant">
-              {urgentItemCount} item melewati {priorityBasisLabel} atau mendekati tenggat waktu
-            </p>
-          </div>
-          <span className="font-label text-label-lg text-brand-teal group-hover:underline">
-            Lihat Daftar Mendesak
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSection('special-label')}
-          className="text-left group bg-light-surface-container-lowest border border-light-outline-variant hover:border-status-warning rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md h-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal"
-        >
-          <span className="font-label text-label-sm font-semibold text-status-warning">
-            Pending CS (CS = N)
-          </span>
-          <div className="flex flex-col gap-gutter-xs">
-            <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-              {formatIndonesianNumber(csBlockedPrs)} prs
-            </p>
-            <p className="font-body text-body-sm text-light-on-surface-variant">
-              {csBlockedCount} order special label deadline ≤ 7 hari
-            </p>
-          </div>
-          <span className="font-label text-label-lg text-brand-teal group-hover:underline">
-            Eskalasi ke CS
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSection('stok-material')}
-          className="text-left group bg-light-surface-container-lowest border border-light-outline-variant hover:border-status-warning rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md h-full transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal"
-        >
-          <span className="font-label text-label-sm font-semibold text-status-warning">
-            Stok Material Kritis
-          </span>
-          <div className="flex flex-col gap-gutter-xs">
-            <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-              {materialRiskCount} material
-            </p>
-            <p className="font-body text-body-sm text-light-on-surface-variant">
-              Sisa stok untuk &lt; 3 hari kerja
-            </p>
-          </div>
-          <span className="font-label text-label-lg text-brand-teal group-hover:underline">
-            Periksa Stok Material
-          </span>
-        </button>
+      <section aria-label="Indikator produksi" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {metrics.map(({ label, value, detail, icon }) => (
+          <article key={label} className="pgd-summary-card flex flex-col gap-2 p-3.5 sm:p-5">
+            <div className="flex items-center gap-2 text-light-on-surface-variant">
+              <span className="hidden place-items-center rounded-md bg-light-primary-container p-1.5 text-brand-teal sm:grid"><NavIcon name={icon} /></span>
+              <h2 className="text-xs font-semibold sm:text-sm">{label}</h2>
+            </div>
+            <p className="font-headline text-[clamp(1.28rem,3vw,1.9rem)] font-extrabold tracking-tight tabular-nums">{value}</p>
+            <p className="text-[11px] leading-5 text-light-on-surface-variant sm:text-xs">{detail}</p>
+          </article>
+        ))}
       </section>
 
-      {/* 2. Hierarki Kedua: 4 KPI Utama */}
-      <section aria-label="Indikator Kinerja Utama" className="grid grid-cols-2 lg:grid-cols-4 gap-3 items-stretch">
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs h-full">
-          <header>
-            <h2 className="font-label text-label-sm text-light-on-surface-variant">
-              On-time {priorityBasisLabel}
-            </h2>
-          </header>
-          <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-            {hasAnyData ? `${effectiveOnTimePct}%` : '—'}
-          </p>
-          <p className="font-mono-num text-[11px] text-light-on-surface-variant">
-            {hasAnyData ? `Order dengan jadwal ${priorityBasisLabel} aman` : 'Menunggu unggahan Tracking Report'}
-          </p>
-        </article>
-
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs h-full">
-          <header>
-            <h2 className="font-label text-label-sm text-light-on-surface-variant">
-              Total Belum Print
-            </h2>
-          </header>
-          <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-            {formatCompactJuta(totalBacklogPrs)} prs
-          </p>
-          <p className="font-mono-num text-[11px] text-light-on-surface-variant tabular-nums">
-            {formatIndonesianNumber(adjustments.activeTrackingRows)} order aktif
-          </p>
-        </article>
-
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs h-full">
-          <header>
-            <h2 className="font-label text-label-sm text-light-on-surface-variant">
-              Output Kemarin
-            </h2>
-          </header>
-          <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-            {yesterdayAchievementPct}%
-          </p>
-          <p className="font-mono-num text-[11px] text-light-on-surface-variant tabular-nums">
-            {formatIndonesianNumber(yesterdayRecord.outputPrs)} / {formatIndonesianNumber(DAILY_CAPACITY_TARGET_PRS)} prs
-          </p>
-        </article>
-
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-xs h-full">
-          <header>
-            <h2 className="font-label text-label-sm text-light-on-surface-variant">
-              Estimasi Clearance
-            </h2>
-          </header>
-          <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
-            {maxClearanceGroup.queueDays} hari kerja
-          </p>
-          <p className="font-mono-num text-[11px] text-light-on-surface-variant">
-            Terlama: {maxClearanceGroup.name}
-            {maxClearanceGroup.queueDays > 0 ? ` · Est. ${maxClearanceEstimate.finishLabel}` : ''}
-          </p>
-        </article>
+      <section className="pgd-summary-card" aria-labelledby="priority-heading">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-light-outline-variant px-4 py-3.5 sm:px-5">
+          <h2 id="priority-heading" className="font-headline text-lg font-extrabold">Perlu ditindaklanjuti</h2>
+          <button type="button" onClick={() => setActiveSection('radar-risiko')}
+            className="inline-flex items-center gap-1 text-xs font-bold text-brand-teal hover:underline sm:text-sm">
+            Lihat semua risiko <NavIcon name="arrow_forward" />
+          </button>
+        </header>
+        <div className="grid md:grid-cols-3">
+          {priorities.map(({section, title, detail, icon, count, unit, color}, index) => (
+            <button key={section} type="button" onClick={() => setActiveSection(section)}
+              className={`flex min-w-0 items-start gap-3 rounded-none px-4 py-4 text-left hover:bg-light-surface-container-low sm:px-5 ${index ? 'border-t border-light-outline-variant md:border-l md:border-t-0' : ''}`}>
+              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${count ? color : 'bg-light-surface-container-low text-light-on-surface-variant'}`}><NavIcon name={icon} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold">{title}</span>
+                <span className="mt-0.5 block text-[11px] leading-4 text-light-on-surface-variant">{detail}</span>
+                <span className="mt-1.5 block text-sm font-bold tabular-nums">{formatIndonesianNumber(count)} {unit}</span>
+              </span>
+              <span className="text-light-on-surface-variant"><NavIcon name="chevron_right" /></span>
+            </button>
+          ))}
+        </div>
       </section>
 
       {/* 3. Hierarki Ketiga: 2 Grafik Utama */}
-      <section aria-label="Grafik Beban dan Output" className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-md items-stretch">
+      <section aria-label="Grafik Beban dan Output" className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
         {/* Grafik 1: Beban Antrean vs Kapasitas */}
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md h-full">
+        <article className="pgd-summary-card flex h-full flex-col justify-between gap-4 p-4 sm:p-5">
           <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Sisa Belum Print per Grup Printer
+                Antrean per grup printer
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Urutan sisa label belum print dibanding batas ideal {CAPACITY_LIMIT_DAYS} hari kerja
+                PO disorot jika perkiraan selesai cetak melewati 7 hari kerja sebelum PODD.
               </p>
             </div>
             <div
@@ -436,19 +299,17 @@ export function ExecutiveDashboardView() {
                           className={`h-full ${group.colorClass} rounded-sm transition-opacity`}
                           style={{ width: `${widthPct}%`, opacity: isHovered ? 0.88 : 1 }}
                         />
-                        {queueUnit === 'days' && (
-                          <div
-                            aria-hidden="true"
-                            className="absolute top-0 bottom-0 border-l-2 border-dashed border-light-on-surface-variant/60 pointer-events-none"
-                            style={{ left: `${Math.round((CAPACITY_LIMIT_DAYS / maxQueueDays) * 100)}%` }}
-                          />
-                        )}
                       </div>
                       <span className="col-span-3 sm:col-span-2 text-right font-label text-label-lg text-light-on-surface tabular-nums whitespace-nowrap">
                         {queueUnit === 'days'
                           ? `${group.queueDays} hr`
                           : formatCompactJuta(group.queuePrs)}
                       </span>
+                      {(poddQueueRisk.get(group.id) ?? 0) > 0 && (
+                        <span className="col-start-4 col-span-9 text-xs font-semibold text-status-critical">
+                          {formatIndonesianNumber(poddQueueRisk.get(group.id) ?? 0)} PO berisiko lewat batas PODD − 7
+                        </span>
+                      )}
                     </button>
                   );
                 })
@@ -477,8 +338,8 @@ export function ExecutiveDashboardView() {
             <p className="font-body text-body-sm text-light-on-surface-variant">
               {sortedGroups.length > 0 ? (
                 <>
-                  <strong className="text-light-on-surface">Catatan:</strong> Sisa belum print {maxClearanceGroup.name} memerlukan {maxClearanceGroup.queueDays} hari kerja
-                  {maxClearanceGroup.queueDays > 0 ? ` (selesai est. ${maxClearanceEstimate.finishLabel})` : ''} pada pola {workingDaysPerWeek} hari kerja/minggu (dikecualikan akhir pekan &amp; tanggal merah) — pertimbangkan lembur atau pengalihan beban kerja.
+                  Antrean terlama {maxClearanceGroup.name}, {maxClearanceGroup.queueDays} hari kerja
+                  {maxClearanceGroup.queueDays > 0 ? ` · estimasi selesai ${maxClearanceEstimate.finishLabel}` : ''}
                 </>
               ) : (
                 'Belum ada beban cetak yang tercatat.'
@@ -488,11 +349,11 @@ export function ExecutiveDashboardView() {
         </article>
 
         {/* Grafik 2: Output vs Target 14 Hari */}
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md h-full">
+        <article className="pgd-summary-card flex h-full flex-col justify-between gap-4 p-4 sm:p-5">
           <header className="flex items-start justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Output Harian vs Target (14 Hari Terakhir)
+                Output harian dan target
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
                 Target harian: {formatIndonesianNumber(DAILY_CAPACITY_TARGET_PRS)} prs (garis putus-putus)
@@ -584,8 +445,7 @@ export function ExecutiveDashboardView() {
             <p className="font-body text-body-sm text-light-on-surface-variant">
               {fullDays.length > 0 ? (
                 <>
-                  <strong className="text-light-on-surface">Catatan:</strong> {daysMetTarget} dari {fullDays.length} hari kerja penuh mencapai target; penurunan
-                  output umumnya terjadi saat penggantian roll material.
+                  {daysMetTarget} dari {fullDays.length} hari kerja dengan laporan lengkap mencapai target.
                 </>
               ) : (
                 'Menunggu unggahan data output harian.'
@@ -603,7 +463,7 @@ export function ExecutiveDashboardView() {
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
           <div>
             <h2 className="font-headline text-headline-md text-light-on-surface">
-              Breakdown Label Belum Print (Not Ready)
+              Rincian label belum dicetak
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
               Komponen label berstatus <strong className="text-status-critical">Not ready</strong> pada{' '}

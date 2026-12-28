@@ -68,190 +68,72 @@ function computeNiceScale(rawMax: number): { max: number; ticks: number[] } {
   };
 }
 
-interface VerticalComparisonChartProps {
+interface OutputLineChartProps {
   points: PairedDayPoint[];
   targetVal: number;
-  barColorClass: string;
-  heightClass?: string;
   selectedDayIdx?: number | null;
   onSelectDay?: (dayIdx: number) => void;
   compact?: boolean;
 }
 
-function VerticalComparisonChart({
-  points,
-  targetVal,
-  barColorClass,
-  heightClass = 'h-48',
-  selectedDayIdx = null,
-  onSelectDay,
-  compact = false,
-}: VerticalComparisonChartProps) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-
-  const { max: yMax, ticks } = useMemo(() => {
-    const rawMax = Math.max(
-      targetVal * 1.08,
-      ...points.flatMap((p) => [p.currentVal, p.prevVal])
-    );
-    return computeNiceScale(rawMax);
-  }, [points, targetVal]);
-
-  const targetBottomPct = Math.min(98, Math.max(0, (targetVal / yMax) * 100));
-  const activeIdx = hoveredIdx ?? selectedDayIdx;
-  const activePoint = activeIdx !== null ? points[activeIdx] : null;
-
+function OutputLineChart({
+  points, targetVal, selectedDayIdx = null, onSelectDay, compact = false,
+}: OutputLineChartProps) {
+  const { max, ticks } = computeNiceScale(Math.max(
+    targetVal * 1.1, ...points.flatMap((point) => [point.currentVal, point.prevVal]),
+  ));
+  const width = Math.max(520, points.length * 100 + 88);
+  const height = compact ? 170 : 245;
+  const bottom = height - 34;
+  const x = (i: number) => 66 + (i + 0.5) * (width - 84) / Math.max(1, points.length);
+  const y = (value: number) => 23 + (1 - value / max) * (bottom - 23);
+  const series = [
+    { key: 'currentVal', label: 'Periode terbaru', color: '#087f72' },
+    { key: 'prevVal', label: 'Periode sebelumnya', color: '#596b86' },
+  ] as const;
+  if (!points.length) return <p className="py-4 text-sm">Belum ada output untuk periode ini.</p>;
   return (
-    <div className="flex flex-col gap-2">
-      {/* Hover/Active readout strip */}
-      {!compact && (
-        <div className="min-h-[20px] flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-mono-num">
-          {activePoint ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
-              <span className="font-semibold text-light-on-surface">
-                {activePoint.dayName} ({activePoint.currentDate} vs {activePoint.prevDate}):
-              </span>
-              <span className="text-light-on-surface">
-                Minggu Ini <strong className="text-brand-teal">{formatIndonesianNumber(activePoint.currentVal)} prs</strong>
-                {activePoint.isPartial ? ' (berjalan)' : ''}
-              </span>
-              <span className="text-light-on-surface-variant">
-                Minggu Lalu {formatIndonesianNumber(activePoint.prevVal)} prs
-              </span>
-              {(() => {
-                const d = calcDeltaPct(activePoint.currentVal, activePoint.prevVal);
-                return (
-                  <span className={`font-semibold ${d >= 0 ? 'text-status-safe' : 'text-status-warning'}`}>
-                    {d >= 0 ? `+${d}%` : `${d}%`}
-                  </span>
-                );
-              })()}
-              {activePoint.lossReason && (
-                <span className="text-status-warning font-medium">
-                  · Loss: {activePoint.lossReason}
-                </span>
-              )}
-            </div>
-          ) : (
-            <span className="text-light-on-surface-variant">
-              Klik atau arahkan kursor ke batang grafik untuk melihat detail harian &amp; catatan loss
-            </span>
-          )}
+    <div className="overflow-x-auto">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full min-w-[520px]" role="img" aria-label="Grafik garis realisasi output harian dibanding target">
+        {ticks.map((tick) => (
+          <g key={tick} className="text-light-on-surface-variant">
+            <text x="58" y={y(tick) + 4} textAnchor="end" fill="currentColor" fontSize="11">{formatCompactPrs(tick)}</text>
+            <path d={`M64 ${y(tick)}H${width - 12}`} stroke="currentColor" opacity=".2" />
+          </g>
+        ))}
+        <path d={`M64 ${y(targetVal)}H${width - 12}`} stroke="#9a5b28" strokeDasharray="5 4" />
+        {series.map(({key, label, color}) => (
+          <g key={key}>
+            <polyline points={points.map((point, i) => `${x(i)},${y(point[key])}`).join(' ')} fill="none" stroke={color} strokeWidth="2.5" />
+            {points.map((point, i) => (
+              <g key={point.isoDate}>
+                <circle cx={x(i)} cy={y(point[key])} r={selectedDayIdx === i ? 5 : 3.5} fill={color}>
+                  <title>{label} · {point.dayName} · {formatIndonesianNumber(point[key])} prs</title>
+                </circle>
+                <text x={x(i)} y={y(point[key]) + (key === 'currentVal' ? -9 : 15)}
+                  textAnchor="middle" fill={color} fontSize="11" fontWeight="600">
+                  {formatIndonesianNumber(point[key])}
+                </text>
+              </g>
+            ))}
+          </g>
+        ))}
+        {points.map((point, i) => (
+          <text key={point.isoDate} x={x(i)} y={height - 9} textAnchor="middle" fill="currentColor" fontSize="11">
+            {point.dayName}
+          </text>
+        ))}
+      </svg>
+      {onSelectDay && (
+        <div className="flex flex-wrap gap-2" aria-label="Pilih detail hari">
+          {points.map((point, i) => (
+            <button key={point.isoDate} type="button" aria-pressed={selectedDayIdx === i}
+              onClick={() => onSelectDay(i)} className="rounded border border-light-outline-variant px-2 py-1 text-xs aria-pressed:bg-light-surface-container">
+              {point.currentDate}
+            </button>
+          ))}
         </div>
       )}
-
-      {/* Chart Area */}
-      <div className="flex gap-1.5">
-        {!compact && (
-          <div
-            className={`${heightClass} flex flex-col justify-between items-end pr-1.5 text-[10px] font-mono-num text-light-on-surface-variant/75 tabular-nums select-none shrink-0 w-11`}
-          >
-            {ticks.map((tick) => (
-              <span key={tick} className="leading-none -translate-y-1/2 first:translate-y-0 last:translate-y-0">
-                {formatCompactPrs(tick)}
-              </span>
-            ))}
-          </div>
-        )}
-
-        <div className="flex-1 flex flex-col">
-          <div
-            className={`relative ${heightClass} border-l border-b border-light-outline-variant flex items-end justify-between gap-1 sm:gap-1.5 px-1 sm:px-1.5`}
-          >
-            {ticks.slice(0, -1).map((tick) => {
-              const bottomPct = (tick / yMax) * 100;
-              return (
-                <div
-                  key={tick}
-                  aria-hidden="true"
-                  className="absolute left-0 right-0 border-t border-light-on-surface/5 pointer-events-none"
-                  style={{ bottom: `${bottomPct}%` }}
-                />
-              );
-            })}
-
-            <div
-              aria-hidden="true"
-              className="absolute left-0 right-0 border-t border-dashed border-light-on-surface-variant/70 pointer-events-none z-10"
-              style={{ bottom: `${targetBottomPct}%` }}
-            >
-              {!compact && (
-                <span className="absolute right-1 -top-4 bg-light-surface-container-lowest px-1 font-mono-num text-[9.5px] text-light-on-surface-variant tabular-nums">
-                  Target {formatCompactPrs(targetVal)}
-                </span>
-              )}
-            </div>
-
-            {points.map((pt) => {
-              const currHeightPct = Math.max(3, Math.min(100, (pt.currentVal / yMax) * 100));
-              const prevHeightPct = Math.max(3, Math.min(100, (pt.prevVal / yMax) * 100));
-              const isSelected = selectedDayIdx === pt.dayIndex;
-              const isHovered = hoveredIdx === pt.dayIndex;
-
-              return (
-                <button
-                  key={pt.currentDate}
-                  type="button"
-                  onMouseEnter={() => setHoveredIdx(pt.dayIndex)}
-                  onMouseLeave={() => setHoveredIdx(null)}
-                  onFocus={() => setHoveredIdx(pt.dayIndex)}
-                  onBlur={() => setHoveredIdx(null)}
-                  onClick={() => onSelectDay?.(pt.dayIndex)}
-                  aria-label={`${pt.dayName} ${pt.currentDate}: ${formatIndonesianNumber(pt.currentVal)} prs vs ${pt.prevDate}: ${formatIndonesianNumber(pt.prevVal)} prs${pt.lossReason ? `. Loss: ${pt.lossReason}` : ''}`}
-                  className={`relative z-20 flex-1 h-full flex items-end justify-center gap-0.5 sm:gap-1 rounded-t px-0.5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-teal ${
-                    isSelected
-                      ? 'bg-brand-teal/12'
-                      : isHovered
-                      ? 'bg-light-surface-container-low'
-                      : ''
-                  }`}
-                >
-                  {pt.lossReason && (
-                    <span
-                      title={`Loss: ${pt.lossReason}`}
-                      className="absolute top-1 left-1/2 -translate-x-1/2 font-mono-num text-[10px] font-bold leading-none text-status-warning"
-                    >
-                      !
-                    </span>
-                  )}
-                  <div
-                    className={`w-full ${compact ? 'max-w-[10px]' : 'max-w-[16px]'} rounded-t-xs transition-opacity ${barColorClass} ${
-                      pt.isPartial ? 'opacity-65' : ''
-                    }`}
-                    style={{ height: `${currHeightPct}%` }}
-                  />
-                  <div
-                    className="w-full max-w-[16px] rounded-t-xs bg-light-outline/60"
-                    style={{ height: `${prevHeightPct}%` }}
-                  />
-                </button>
-              );
-            })}
-          </div>
-
-          {/* X-Axis Day Labels */}
-          <div className="flex items-start justify-between gap-1 sm:gap-1.5 px-1 sm:px-1.5 pt-1.5">
-            {points.map((pt) => {
-              const isSelected = selectedDayIdx === pt.dayIndex;
-              return (
-                <div
-                  key={pt.currentDate}
-                  className={`flex-1 text-center leading-tight font-mono-num ${
-                    isSelected ? 'text-brand-teal font-bold' : 'text-light-on-surface-variant'
-                  }`}
-                >
-                  <div className="text-[10px]">{pt.dayName}</div>
-                  {!compact && (
-                    <div className="text-[9.5px] tabular-nums opacity-85">
-                      {`${pt.currentDate.slice(0, 2)}/${pt.prevDate.slice(0, 2)}`}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
@@ -267,8 +149,8 @@ export function EvaluasiPerformaView() {
     setActiveSection,
   } = useControlSystem();
 
-  const [displayMode, setDisplayMode] = useState<'both' | 'chart' | 'table'>('both');
-  const [sectionTab, setSectionTab] = useState<'semua' | 'printer' | 'pic'>('semua');
+  const [displayMode, setDisplayMode] = useState<'both' | 'chart' | 'table'>('chart');
+  const [sectionTab, setSectionTab] = useState<'ringkasan' | 'printer' | 'pic'>('ringkasan');
   const [heroDimension, setHeroDimension] = useState<'total' | 'printer' | 'pic'>('total');
   const [selectedPrinter, setSelectedPrinter] = useState<PrinterGroupId>('ADTP');
   const [selectedPicId, setSelectedPicId] = useState<string>(pics[0]?.id ?? '');
@@ -471,26 +353,27 @@ export function EvaluasiPerformaView() {
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Evaluasi Performa</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-            Perbandingan output harian ({currRangeLabel}{prevWeek.length > 0 ? ` vs ${prevRangeLabel}` : ''}) serta catatan loss per grup printer dan PIC
+            Output produksi {currRangeLabel}{prevWeek.length > 0 ? ` dibanding ${prevRangeLabel}` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div
             role="group"
-            aria-label="Mode tampilan chart atau tabel"
+            aria-label="Tampilan evaluasi"
             className="inline-flex rounded-md border border-light-outline-variant p-0.5 bg-light-surface-container-lowest shrink-0"
           >
             {(
               [
-                { id: 'both', label: 'Chart & Tabel' },
-                { id: 'chart', label: 'Bar Chart' },
+                { id: 'both', label: 'Grafik & tabel' },
+                { id: 'chart', label: 'Grafik garis' },
                 { id: 'table', label: 'Tabel' },
               ] as const
             ).map((mode) => (
               <button
                 key={mode.id}
                 type="button"
+                aria-pressed={displayMode === mode.id}
                 onClick={() => setDisplayMode(mode.id)}
                 className={`px-3 py-1.5 rounded-sm font-label text-[11.5px] whitespace-nowrap transition-colors ${
                   displayMode === mode.id
@@ -510,7 +393,7 @@ export function EvaluasiPerformaView() {
           >
             {(
               [
-                { id: 'semua', label: 'Semua' },
+                { id: 'ringkasan', label: 'Ringkasan' },
                 { id: 'printer', label: 'Per Printer' },
                 { id: 'pic', label: 'Per PIC' },
               ] as const
@@ -518,6 +401,7 @@ export function EvaluasiPerformaView() {
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={sectionTab === tab.id}
                 onClick={() => setSectionTab(tab.id)}
                 className={`px-3 py-1.5 rounded-sm font-label text-[11.5px] whitespace-nowrap transition-colors ${
                   sectionTab === tab.id
@@ -534,7 +418,7 @@ export function EvaluasiPerformaView() {
 
       {/* Weekly Comparison KPI Cards (Uniform Hairline Border, Zero Accent Stripes) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Output Minggu Ini
           </p>
@@ -551,7 +435,7 @@ export function EvaluasiPerformaView() {
           </p>
         </article>
 
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Rata-rata Harian
           </p>
@@ -568,7 +452,7 @@ export function EvaluasiPerformaView() {
           </p>
         </article>
 
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Downtime Mingguan
           </p>
@@ -584,7 +468,7 @@ export function EvaluasiPerformaView() {
           </p>
         </article>
 
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Efisiensi PIC
           </p>
@@ -681,18 +565,17 @@ export function EvaluasiPerformaView() {
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-light-outline-variant font-mono-num text-[11px]">
               <div className="flex flex-wrap items-center gap-3.5">
                 <span className="inline-flex items-center gap-1.5 text-light-on-surface-variant">
-                  <span className={`w-2.5 h-2.5 rounded-xs ${heroBarColorClass}`} aria-hidden="true" />
+                  <span className={`w-4 border-t-2 border-[#087f72]`} aria-hidden="true" />
                   Periode Terbaru ({currRangeLabel})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-light-on-surface-variant">
-                  <span className="w-2.5 h-2.5 rounded-xs bg-light-outline/60" aria-hidden="true" />
+                  <span className="w-4 border-t-2 border-[#596b86]" aria-hidden="true" />
                   Periode Sebelumnya ({prevRangeLabel})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-light-on-surface-variant">
-                  <span className="w-3 border-t border-dashed border-light-on-surface-variant" aria-hidden="true" />
+                  <span className="w-4 border-t border-dashed border-[#9a5b28]" aria-hidden="true" />
                   Target ({formatIndonesianNumber(heroTarget)} prs)
                 </span>
-                <span className="text-status-warning font-medium">Tanda ! = ada catatan loss</span>
               </div>
               <span className="text-light-on-surface tabular-nums">
                 Total {currWeek.length} hari kerja:{' '}
@@ -704,11 +587,11 @@ export function EvaluasiPerformaView() {
             </div>
 
             {showCharts && (
-              <VerticalComparisonChart
+              <OutputLineChart
                 points={heroPoints}
                 targetVal={heroTarget}
-                barColorClass={heroBarColorClass}
-                heightClass="h-48"
+
+
                 selectedDayIdx={selectedDayIdx}
                 onSelectDay={setSelectedDayIdx}
               />
@@ -934,7 +817,7 @@ export function EvaluasiPerformaView() {
       </section>
 
       {/* Section 2: 4-Column Printer Group Comparison */}
-      {(sectionTab === 'semua' || sectionTab === 'printer') && (
+      {(sectionTab === 'printer') && (
         <section aria-label="Perbandingan Mingguan per Grup Printer" className="flex flex-col gap-3">
           <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
             <h2 className="font-headline text-headline-md text-light-on-surface">
@@ -1001,11 +884,11 @@ export function EvaluasiPerformaView() {
                       </div>
                     </header>
 
-                    <VerticalComparisonChart
+                    <OutputLineChart
                       points={grpPoints}
                       targetVal={grp.dailyCapacityPrs}
-                      barColorClass={grp.colorClass}
-                      heightClass="h-24"
+
+
                       compact
                     />
 
@@ -1123,7 +1006,7 @@ export function EvaluasiPerformaView() {
       )}
 
       {/* Section 3: 6-Column Operator PIC Cards + Matrix */}
-      {(sectionTab === 'semua' || sectionTab === 'pic') && (
+      {(sectionTab === 'pic') && (
         <section aria-label="Performa per PIC Operator" className="flex flex-col gap-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
