@@ -1,209 +1,97 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useControlSystem } from '../context/ControlSystemContext';
-import { NavSectionId } from '../types';
-import { PriorityBasisToggle } from './PriorityBasisToggle';
+import type { NavSectionId } from '../types';
 
-interface NavItem {
-  id: NavSectionId;
-  label: string;
-  badgeCount?: number;
-}
+import { NavIcon, type NavIconName } from './NavIcon';
+
+type NavItem = { id: NavSectionId; label: string; icon: NavIconName; count?: number };
 
 export function Sidebar() {
   const {
-    databaseRole,
-    activeSection,
-    setActiveSection,
-    urgentItemCount,
-    sheetConfig,
-    hasUnsyncedSheetChanges,
-    hasSheetsAccessToken,
-    requestSaveToSpreadsheet,
+    databaseRole, activeSection, setActiveSection, urgentItemCount, sheetConfig,
+    hasUnsyncedSheetChanges, hasSheetsAccessToken, requestSaveToSpreadsheet,
   } = useControlSystem();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [open, setOpen] = useState(false);
 
-  const manajemenItems: NavItem[] = [
-    { id: 'executive-dashboard', label: 'Executive Dashboard' },
-    { id: 'radar-risiko', label: 'Risk Monitoring' },
-    { id: 'evaluasi-performa', label: 'Evaluasi Performa' },
+  const sections: { label: string; items: NavItem[] }[] = [
+    { label: 'Ikhtisar', items: [
+      { id: 'executive-dashboard', label: 'Ringkasan produksi', icon: 'space_dashboard' },
+      { id: 'radar-risiko', label: 'Pantau risiko', icon: 'radar' },
+      { id: 'evaluasi-performa', label: 'Evaluasi Performa', icon: 'monitoring' },
+    ] },
+    { label: 'Perencanaan', items: [
+      { id: 'mendesak', label: 'Order mendesak', icon: 'priority_high', count: urgentItemCount },
+      { id: 'deadline-label', label: 'Tenggat label', icon: 'event' },
+      { id: 'jadwal-target', label: 'Jadwal & Target', icon: 'calendar_month' },
+      { id: 'penugasan-pic', label: 'Penugasan PIC', icon: 'assignment_ind' },
+      { id: 'special-label', label: 'Special Label (CS)', icon: 'task_alt' },
+    ] },
+    { label: 'Produksi & Data', items: [
+      { id: 'output-harian', label: 'Output Harian', icon: 'print' },
+      { id: 'stok-material', label: 'Stok Material', icon: 'inventory_2' },
+      { id: 'tracking', label: 'Tracking PO / SO', icon: 'search' },
+      { id: 'data-update', label: 'Update Data', icon: 'upload_file' },
+    ] },
   ];
-
-  if (databaseRole === 'super_user') {
-    manajemenItems.push({ id: 'manajemen-pengguna', label: 'Manajemen Pengguna' });
-  }
-
   if (databaseRole === 'super_user' || databaseRole === 'manager') {
-    manajemenItems.push({ id: 'riwayat-audit', label: 'Riwayat Audit' });
+    const administration: NavItem[] = [{ id: 'riwayat-audit', label: 'Riwayat Audit', icon: 'history' }];
+    if (databaseRole === 'super_user') {
+      administration.unshift({ id: 'manajemen-pengguna', label: 'Manajemen Pengguna', icon: 'group' });
+    }
+    sections.push({ label: 'Administrasi', items: administration });
   }
 
-  const plannerItems: NavItem[] = [
-    { id: 'mendesak', label: 'Mendesak', badgeCount: urgentItemCount },
-    { id: 'deadline-label', label: 'Deadline Label' },
-    { id: 'jadwal-target', label: 'Jadwal & Target' },
-    { id: 'penugasan-pic', label: 'Penugasan PIC' },
-    { id: 'special-label', label: 'Special Label (CS)' },
-  ];
-
-  const eksekusiItems: NavItem[] = [
-    { id: 'output-harian', label: 'Output Harian' },
-    { id: 'stok-material', label: 'Stok Material' },
-    { id: 'tracking', label: 'Tracking PO / SO' },
-    { id: 'data-update', label: 'Update Data' },
-  ];
-
-  const handleSelect = (id: NavSectionId) => {
-    setActiveSection(id);
-    setMobileMenuOpen(false);
+  const select = (section: NavSectionId) => {
+    setActiveSection(section);
+    setOpen(false);
   };
 
-  const renderNavList = (items: NavItem[]) => (
-    <ul className="flex flex-col gap-0.5">
-      {items.map((item) => {
-        const isActive = activeSection === item.id;
-        return (
-          <li key={item.id}>
-            <button
-              type="button"
-              onClick={() => handleSelect(item.id)}
-              aria-current={isActive ? 'page' : undefined}
-              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal ${
-                isActive
-                  ? 'bg-light-surface-container-low text-brand-teal font-semibold'
-                  : 'text-light-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low/40'
-              }`}
-            >
-              <span className="font-body text-[13px] truncate whitespace-nowrap">
-                {item.label}
-              </span>
-              {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
-                <span className="font-mono-num text-[11px] font-semibold text-status-critical tabular-nums shrink-0">
-                  {item.badgeCount}
-                </span>
-              )}
-            </button>
-          </li>
-        );
-      })}
-    </ul>
-  );
-
   return (
-    <aside className="w-full lg:w-[244px] shrink-0 bg-light-surface-container-lowest border-b lg:border-b-0 lg:border-r border-light-outline-variant flex flex-col justify-between px-4 py-5 min-h-0 lg:min-h-screen">
-      <div className="flex flex-col gap-5">
-        {/* Brand Header */}
-        <div className="flex items-center justify-between gap-2 pb-4 border-b border-light-outline-variant">
-          <button
-            type="button"
-            onClick={() => handleSelect('executive-dashboard')}
-            className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal rounded"
-          >
-            <span className="font-title font-extrabold text-[17px] tracking-tight text-light-on-surface leading-tight whitespace-nowrap block">
-              Label Print Control
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            aria-expanded={mobileMenuOpen}
-            aria-label="Buka atau tutup menu"
-            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-md border border-light-outline-variant text-light-on-surface hover:border-brand-teal/60"
-          >
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-              {mobileMenuOpen ? 'close' : 'menu'}
-            </span>
-          </button>
-        </div>
-
-        {/* Acuan Tanggal Prioritas Switcher (PODD / LPD) */}
-        <div className={`${mobileMenuOpen ? 'block' : 'hidden'} lg:block pb-3 border-b border-light-outline-variant`}>
-          <PriorityBasisToggle fullWidth compact label="Acuan" />
-        </div>
-
-        {/* Navigation Groups */}
-        <nav
-          aria-label="Navigasi utama"
-          className={`${mobileMenuOpen ? 'flex' : 'hidden'} lg:flex flex-col gap-5`}
-        >
-          <div>
-            <p className="font-label text-[11px] font-semibold text-light-on-surface-variant/70 px-2.5 mb-1.5">
-              Manajemen
-            </p>
-            {renderNavList(manajemenItems)}
-          </div>
-
-          <div>
-            <p className="font-label text-[11px] font-semibold text-light-on-surface-variant/70 px-2.5 mb-1.5">
-              Planner
-            </p>
-            {renderNavList(plannerItems)}
-          </div>
-
-          <div>
-            <p className="font-label text-[11px] font-semibold text-light-on-surface-variant/70 px-2.5 mb-1.5">
-              Eksekusi &amp; Data
-            </p>
-            {renderNavList(eksekusiItems)}
-          </div>
-        </nav>
+    <aside className="pgd-navigation w-full shrink-0 border-b px-4 py-4 lg:sticky lg:top-0 lg:h-dvh lg:w-[236px] lg:overflow-y-auto lg:border-r lg:border-b-0 lg:px-3.5">
+      <div className="flex items-center justify-between gap-3 lg:mb-5">
+        <button type="button" onClick={() => select('executive-dashboard')} className="flex items-center gap-3 rounded-md px-1 py-1 text-left">
+          <span className="grid h-9 w-9 place-items-center rounded-md bg-[#24534f] text-[#a3efda]"><NavIcon name="print" /></span>
+          <span><strong className="block font-headline text-base text-white">PGD Label</strong><span className="block text-xs text-[#adbfcc]">Manajemen produksi</span></span>
+        </button>
+        <button type="button" aria-expanded={open} aria-controls="pgd-nav" aria-label={open ? 'Tutup menu' : 'Buka menu'}
+          className="grid h-10 w-10 place-items-center rounded-md border border-[#496272] lg:hidden" onClick={() => setOpen(!open)}>
+          <NavIcon name={open ? 'close' : 'menu'} />
+        </button>
       </div>
 
-      {/* Google Sheets Quick Status + Mode Switcher to PIC */}
-      <div className={`${mobileMenuOpen ? 'flex' : 'hidden'} lg:flex flex-col gap-2.5 pt-4 border-t border-light-outline-variant mt-4 lg:mt-0`}>
-        <div className="rounded-md border border-light-outline-variant bg-light-surface px-2.5 py-2 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => handleSelect('data-update')}
-            className="min-w-0 flex-1 text-left"
-          >
-            <span className="font-label text-[10px] uppercase tracking-wide text-light-on-surface-variant block">
-              Google Sheets
-            </span>
-            <span
-              className={`font-body text-[12px] font-semibold truncate block ${
-                sheetConfig
-                  ? hasUnsyncedSheetChanges
-                    ? 'text-status-warning'
-                    : 'text-status-safe'
-                  : 'text-light-on-surface-variant'
-              }`}
-            >
-              {sheetConfig
-                ? hasUnsyncedSheetChanges
-                  ? 'Perlu disimpan ke Sheets'
-                  : sheetConfig.spreadsheetTitle
-                : 'Belum terhubung'}
-            </span>
+      <div id="pgd-nav" className={`${open ? 'block' : 'hidden'} pt-4 lg:block lg:pt-0`}>
+        <nav aria-label="Navigasi utama" className="space-y-4">
+          {sections.map(({label, items}) => (
+            <div key={label}>
+              <p className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-[0.13em] text-[#a3bac9]">{label}</p>
+              <ul className="space-y-0.5">
+                {items.map(({id, label: itemLabel, icon, count}) => (
+                  <li key={id}>
+                    <button type="button" aria-current={activeSection === id ? 'page' : undefined}
+                      onClick={() => select(id)} className="pgd-nav-link flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px]">
+                      <NavIcon name={icon} /><span className="min-w-0 flex-1">{itemLabel}</span>
+                      {!!count && <span className="pgd-nav-count rounded px-1.5 py-0.5 text-xs tabular-nums">{count.toLocaleString('id-ID')}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </nav>
+        <div className="mt-4 flex flex-col gap-2 border-t border-[#365365] pt-3">
+          <button type="button" onClick={() => select('mode-pic')} className="pgd-nav-link flex items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] font-semibold">
+            <NavIcon name="badge" />Mode PIC
           </button>
-          {sheetConfig && hasSheetsAccessToken ? (
-            <button
-              type="button"
-              onClick={() => requestSaveToSpreadsheet('Apakah Anda ingin menyimpan data dashboard saat ini ke Google Sheets?')}
-              className="px-2 py-1 rounded bg-light-surface-container-low hover:bg-light-surface-container text-brand-teal font-label text-[11px] font-semibold shrink-0"
-            >
-              Simpan
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleSelect('data-update')}
-              className="px-2 py-1 rounded bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface font-label text-[11px] font-semibold shrink-0"
-            >
-              Kelola
-            </button>
+          {sheetConfig && (
+            <div className="flex min-w-0 items-center gap-2 px-2.5 text-xs text-[#bdd0dc]">
+              <button type="button" onClick={() => select('data-update')} className="min-w-0 flex-1 truncate text-left" title={sheetConfig.spreadsheetTitle}>
+                {hasUnsyncedSheetChanges ? 'Google Sheets · perlu disimpan' : sheetConfig.spreadsheetTitle}
+              </button>
+              {hasSheetsAccessToken && <button type="button" className="text-[#a3efda] hover:underline"
+                onClick={() => requestSaveToSpreadsheet('Simpan data dashboard saat ini ke Google Sheets?')}>Simpan</button>}
+            </div>
           )}
         </div>
-
-        <button
-          type="button"
-          onClick={() => handleSelect('mode-pic')}
-          className="w-full flex items-center justify-between px-3 py-2.5 rounded-md bg-brand-teal text-on-brand-teal hover:opacity-90 transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-teal"
-        >
-          <span className="font-label text-[12.5px] font-semibold whitespace-nowrap">Mode PIC</span>
-          <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-            open_in_new
-          </span>
-        </button>
       </div>
     </aside>
   );

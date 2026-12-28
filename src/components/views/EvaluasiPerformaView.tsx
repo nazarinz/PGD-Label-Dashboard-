@@ -353,14 +353,14 @@ export function EvaluasiPerformaView() {
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">Evaluasi Performa</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-            Perbandingan output harian ({currRangeLabel}{prevWeek.length > 0 ? ` vs ${prevRangeLabel}` : ''}) serta catatan loss per grup printer dan PIC
+            Output produksi {currRangeLabel}{prevWeek.length > 0 ? ` dibanding ${prevRangeLabel}` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div
             role="group"
-            aria-label="Mode tampilan chart atau tabel"
+            aria-label="Tampilan evaluasi"
             className="inline-flex rounded-md border border-light-outline-variant p-0.5 bg-light-surface-container-lowest shrink-0"
           >
             {(
@@ -373,6 +373,7 @@ export function EvaluasiPerformaView() {
               <button
                 key={mode.id}
                 type="button"
+                aria-pressed={displayMode === mode.id}
                 onClick={() => setDisplayMode(mode.id)}
                 className={`px-3 py-1.5 rounded-sm font-label text-[11.5px] whitespace-nowrap transition-colors ${
                   displayMode === mode.id
@@ -400,6 +401,7 @@ export function EvaluasiPerformaView() {
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={sectionTab === tab.id}
                 onClick={() => setSectionTab(tab.id)}
                 className={`px-3 py-1.5 rounded-sm font-label text-[11.5px] whitespace-nowrap transition-colors ${
                   sectionTab === tab.id
@@ -416,7 +418,7 @@ export function EvaluasiPerformaView() {
 
       {/* Weekly Comparison KPI Cards (Uniform Hairline Border, Zero Accent Stripes) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Output Minggu Ini
           </p>
@@ -433,7 +435,7 @@ export function EvaluasiPerformaView() {
           </p>
         </article>
 
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Rata-rata Harian
           </p>
@@ -450,7 +452,7 @@ export function EvaluasiPerformaView() {
           </p>
         </article>
 
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Downtime Mingguan
           </p>
@@ -466,7 +468,7 @@ export function EvaluasiPerformaView() {
           </p>
         </article>
 
-        <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-4 py-3.5 flex flex-col justify-between gap-1">
+        <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
             Efisiensi PIC
           </p>

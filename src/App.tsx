@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { type ReactNode } from 'react';
+import { PriorityBasisToggle } from './components/PriorityBasisToggle';
 import { AuditTrailView } from './components/views/AuditTrailView';
 import { UserManagementView } from './components/views/UserManagementView';
 import { DatabaseAccess } from './components/DatabaseAccess';
@@ -23,7 +24,7 @@ import { RadarRisikoView } from './components/views/RadarRisikoView';
 import { GoogleSheetsSyncModal } from './components/GoogleSheetsSyncModal';
 import { ControlSystemProvider, useControlSystem } from './context/ControlSystemContext';
 
-function AppShell() {
+function AppShell({ accountControls }: { accountControls?: ReactNode }) {
   const { activeSection, toast, dismissToast } = useControlSystem();
 
   const renderView = () => {
@@ -66,13 +67,23 @@ function AppShell() {
   return (
     <>
       {activeSection === 'mode-pic' ? (
-        <ModePicView />
+        <div className="pgd-page">
+          {accountControls && <header className="border-b border-light-outline-variant bg-white px-4 py-3">{accountControls}</header>}
+          <ModePicView />
+        </div>
       ) : (
-        <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface">
+        <div className="pgd-page min-h-screen flex flex-col bg-light-surface text-light-on-surface lg:flex-row">
+          <a href="#pgd-main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:rounded focus:bg-white focus:p-3">Langsung ke konten</a>
           <Sidebar />
-          <main className="flex-1 px-gutter-md sm:px-gutter-xl py-gutter-lg max-w-[1440px] mx-auto w-full flex flex-col gap-section">
-            {renderView()}
-          </main>
+          <div className="min-w-0 flex-1">
+            <header className="flex min-h-14 flex-wrap items-center justify-between gap-3 border-b border-light-outline-variant bg-white px-4 py-2.5 sm:px-7">
+              <PriorityBasisToggle compact label="Acuan tenggat" />
+              {accountControls}
+            </header>
+            <main id="pgd-main" className="mx-auto flex w-full max-w-[1510px] min-w-0 flex-col gap-section px-4 py-6 sm:px-7 sm:py-8">
+              {renderView()}
+            </main>
+          </div>
         </div>
       )}
 
@@ -111,9 +122,9 @@ function AppShell() {
 export default function App() {
   return (
     <DatabaseAccess>
-      {(database) => (
+      {(database, accountControls) => (
         <ControlSystemProvider database={database}>
-          <AppShell />
+          <AppShell accountControls={accountControls} />
         </ControlSystemProvider>
       )}
     </DatabaseAccess>

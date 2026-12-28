@@ -3,7 +3,6 @@ import { useControlSystem } from '../../context/ControlSystemContext';
 import { formatIndonesianNumber } from '../../data/initialData';
 import { PrinterGroupId } from '../../types';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
-import { PriorityBasisToggle } from '../PriorityBasisToggle';
 import { estimateClearanceCalendarDate } from '../../utils/workCalendar';
 
 export function RadarRisikoView() {
@@ -43,7 +42,6 @@ export function RadarRisikoView() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <PriorityBasisToggle compact />
           <div
             role="group"
             aria-label="Filter grup printer"

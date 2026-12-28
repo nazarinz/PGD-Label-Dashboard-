@@ -18,7 +18,6 @@ import {
 } from '../../utils/trackingParser';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { OrderLabelBreakdownPanel, OrderLabelInlineSummary } from '../OrderLabelBreakdown';
-import { PriorityBasisToggle } from '../PriorityBasisToggle';
 import { GoogleSignInButton } from '../GoogleSignInButton';
 import { WorkCalendarPanel } from '../WorkCalendarPanel';
 import { describeCalendarDay } from '../../utils/workCalendar';
@@ -400,7 +399,6 @@ export function TrackingSearchView() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <PriorityBasisToggle compact />
           <p className="font-label text-label-sm text-light-on-surface-variant tabular-nums whitespace-nowrap">
             {formatIndonesianNumber(filtered.length)} PO ·{' '}
             <strong className="text-status-critical">{formatIndonesianNumber(totalNotReadyInFiltered)} item Not ready</strong>
