@@ -7,7 +7,7 @@ async function fileHash(buffer:ArrayBuffer) {
 }
 import React, { useEffect, useState } from 'react';
 import { DAILY_CAPACITY_TARGET_PRS, useControlSystem } from '../../context/ControlSystemContext';
-import { formatIndonesianNumber, LABEL_CATEGORIES, TODAY_LABEL } from '../../data/initialData';
+import { formatIndonesianNumber, LABEL_CATEGORIES, formatTodayLabel } from '../../data/initialData';
 import { LabelCategoryKey, PrinterGroupId, PythonDashboardBundle, ValidationIssue } from '../../types';
 import {
   detectExcelWorkbookKind,
@@ -30,17 +30,24 @@ import { WorkCalendarPanel } from '../WorkCalendarPanel';
 import { describeCalendarDay } from '../../utils/workCalendar';
 
 export function OutputHarianView() {
-  const { dailyOutputs, addDailyOutputEntry, holidays } = useControlSystem();
+  const { dailyOutputs, addDailyOutputEntry, holidays, databaseRole } = useControlSystem();
   const [group, setGroup] = useState<PrinterGroupId>('ADTP');
-  const [qty, setQty] = useState<number>(25000);
+  const [qty, setQty] = useState<number>(0);
+  const [saving, setSaving] = useState(false);
   const [downtime, setDowntime] = useState<number>(0);
   const [note, setNote] = useState<string>('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (qty <= 0) return;
-    addDailyOutputEntry(group, qty, downtime, note);
-    setNote('');
+    if (saving || qty <= 0) return;
+    setSaving(true);
+    try {
+      if (await addDailyOutputEntry(group, qty, downtime, note)) {
+        setQty(0);
+        setDowntime(0);
+        setNote('');
+      }
+    } finally { setSaving(false); }
   };
 
   return (
@@ -52,11 +59,12 @@ export function OutputHarianView() {
         </p>
       </header>
 
-      {/* Input Output Form */}
+      {(!databaseRole || ['super_user','manager'].includes(databaseRole)) && (
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
         <h2 className="font-headline text-headline-md text-light-on-surface">
-          Input Daily Output ({TODAY_LABEL})
+          Input Daily Output ({formatTodayLabel()})
         </h2>
+        <p className="text-sm">Masukkan hanya tambahan output yang belum dicatat PIC atau masuk ke report.</p>
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-gutter-md items-end">
           <label className="flex flex-col gap-1">
             <span className="font-label text-label-sm text-light-on-surface-variant">Printer Group</span>
@@ -76,9 +84,9 @@ export function OutputHarianView() {
             <span className="font-label text-label-sm text-light-on-surface-variant">Output (prs)</span>
             <input
               type="number"
-              min={1000}
-              step={1000}
-              value={qty}
+              min={1} required disabled={saving}
+              step={1}
+              value={qty || ''}
               onChange={(e) => setQty(Number(e.target.value))}
               className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm tabular-nums"
             />
@@ -108,14 +116,15 @@ export function OutputHarianView() {
           </label>
 
           <button
-            type="submit"
+            type="submit" disabled={saving || qty <= 0}
             className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 transition-opacity whitespace-nowrap"
           >
-            Save Output
+            {saving ? 'Menyimpan…' : 'Save Output'}
           </button>
         </form>
       </section>
 
+      )}
       {/* 14-day Log Table */}
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg overflow-x-auto">
         <table className="w-full text-left border-collapse">

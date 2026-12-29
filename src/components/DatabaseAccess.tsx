@@ -33,6 +33,11 @@ export function DatabaseAccess({ children }: {
     if (!dashboardDatabase) return;
     const { data: { subscription } } = dashboardDatabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') setIsRecoverySession(true);
+      if (!session) {
+        setAccess({ status: 'loading' });
+        setIsRecoverySession(false);
+        setEmailLinkSent(false);
+      }
       setUserId(session?.user.id ?? null);
     });
     return () => subscription.unsubscribe();
@@ -42,14 +47,17 @@ export function DatabaseAccess({ children }: {
     if (!userId) return;
     let active = true;
     setAccess({ status: 'loading' });
+    const timer = window.setTimeout(() => {
+      if (active) setAccess({status:'error', message:'Data belum termuat setelah 30 detik. Periksa koneksi atau pilih Coba lagi.'});
+    }, 30000);
     loadDatabaseDashboard().then(
       (database) => { if (active) setAccess({ status: 'ready', database, userId }); },
       (error: Error) => { if (active) setAccess({ status: 'error', message: error.message }); },
-    );
-    return () => { active = false; };
+    ).finally(() => window.clearTimeout(timer));
+    return () => { active = false; window.clearTimeout(timer); };
   }, [userId, attempt]);
 
-  if (!dashboardDatabaseConfigured) return children();
+  if (!dashboardDatabaseConfigured && import.meta.env.DEV) return children();
 
   const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -191,7 +199,7 @@ export function DatabaseAccess({ children }: {
           <form onSubmit={isRequestingReset ? requestPasswordReset : signIn} className="flex flex-col gap-3">
             <label className="flex flex-col gap-1">
               Email
-              <input name="email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} className="rounded border border-light-outline-variant p-2" />
+              <input name="email" type="email" autoComplete="username" required value={email} onChange={(event) => { setEmail(event.target.value); setEmailLinkSent(false); setResetRequested(false); }} className="rounded border border-light-outline-variant p-2" />
             </label>
             {!isRequestingReset && (
               <label className="flex flex-col gap-1">

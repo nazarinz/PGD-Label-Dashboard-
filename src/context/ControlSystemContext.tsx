@@ -1,3 +1,4 @@
+import { recordOutput } from '../utils/recordOutput';
 import type { PrintBatchItem, PrintBatchResult } from '../utils/printBatch';
 import { reconcile, mergeDays, reconcilePics, matKey, wibDate, type Spare, type Summary } from '../utils/importPolicy';
 type Review = {summary:Summary; reportDay:string; reviewed:true; dailyPrintCoverage?: boolean};
@@ -165,9 +166,8 @@ interface ControlSystemContextValue extends PersistedState {
   flagOrderHambatan: (orderId: string, type: 'Hambatan CS' | 'Hambatan Material', note: string) => void;
   requestMaterialRestock: (materialCode: string) => void;
   receiveMaterialRestock: (materialCode: string, addedQty: number) => void;
-  reallocateGroupCapacity: (fromGroup: PrinterGroupId, toGroup: PrinterGroupId, amountPrs: number) => void;
-  addDailyOutputEntry: (group: PrinterGroupId, addedPrs: number, downtimeMinutes: number, note: string) => void;
-  updateDailyLossReason: (isoDate: string, targetType: 'pic' | 'group', targetId: string, reason: string) => void;
+  addDailyOutputEntry: (group: PrinterGroupId, addedPrs: number, downtimeMinutes: number, note: string) => Promise<boolean>;
+  updateDailyLossReason: (isoDate: string, targetType: 'pic' | 'group', targetId: string, reason: string) => Promise<boolean>;
   importParsedTrackingReport: (filename: string, parsed: ParsedTrackingResult, fileSha256: string, review: Review) => Promise<void>;
   importDailyOutputReport: (filename: string, parsed: ParsedDailyOutputResult, fileSha256: string, review: Review) => Promise<void>;
   importPrinterMaterialReport: (filename: string, parsed: ParsedPrinterMaterialResult, fileSha256: string, review: Review) => Promise<void>;
@@ -349,9 +349,20 @@ export function ControlSystemProvider({ children, database }: {
       if (disposed || reading || databaseWritePending.current) return;
       reading = true;
       try {
-        const { data: signal, error } = await client.from('pgd_dashboard_revision').select('revision').eq('id', true).single();
-        if (error || !signal) throw error ?? new Error('Sinyal sinkronisasi belum tersedia.');
+        const [membership, revision] = await Promise.all([
+          client.from('pgd_dashboard_members').select('role,pic_id,printer_group').maybeSingle(),
+          client.from('pgd_dashboard_revision').select('revision').eq('id', true).maybeSingle(),
+        ]);
         if (disposed || databaseWritePending.current) return;
+        if (membership.error) throw membership.error;
+        const member = membership.data;
+        if (!member || member.role !== database.role || member.pic_id !== database.picId ||
+            member.printer_group !== database.printerGroup) {
+          window.location.reload();
+          return;
+        }
+        const signal = revision.data;
+        if (revision.error || !signal) throw revision.error ?? new Error('Sinyal sinkronisasi belum tersedia.');
         const currentDay = wibDate();
         if (signal.revision > databaseRevision.current || needsDatabaseRefresh.current || currentDay !== lastDay) {
           const latest = await loadDatabaseDashboard();
@@ -1109,31 +1120,14 @@ export function ControlSystemProvider({ children, database }: {
       });
 
       const targetPicId = picId ?? order.assignedPicId;
-      const latestOutputIdx = prev.dailyOutputs.length - 1;
-      const updatedOutputs = prev.dailyOutputs.map((d, idx) => {
-        if (idx !== latestOutputIdx) return d;
-        const prevPicMap = d.byPic ?? {};
-        return {
-          ...d,
-          outputPrs: d.outputPrs + appliedPrs,
-          byGroup: {
-            ...d.byGroup,
-            [order.printerGroup]: (d.byGroup[order.printerGroup] ?? 0) + appliedPrs,
-          },
-          byPic: targetPicId
-            ? {
-                ...prevPicMap,
-                [targetPicId]: (prevPicMap[targetPicId] ?? 0) + appliedPrs,
-              }
-            : prevPicMap,
-        };
-      });
-
+      const today = wibDate();
+      const updatedOutputs = recordOutput(prev.dailyOutputs, today, order.printerGroup, appliedPrs, targetPicId);
+      const todayByPic = updatedOutputs.find(d => d.isoDate === today)?.byPic;
       const updatedPics = prev.pics.map((p) => {
         if (p.id !== (picId ?? order.assignedPicId)) return p;
         return {
           ...p,
-          todayOutputPrs: p.todayOutputPrs + appliedPrs,
+          todayOutputPrs: todayByPic?.[p.id] ?? 0,
         };
       });
 
@@ -1171,7 +1165,7 @@ export function ControlSystemProvider({ children, database }: {
     const order = state.orders.find((item) => item.id === orderId);
     if (!order || order.status === 'Selesai' || order.csReady === 'N') return;
     const actor = actingPicId ? state.pics.find((pic) => pic.id === actingPicId) : undefined;
-    const printDate = new Date().toLocaleDateString('en-US');
+    const printDate = new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Jakarta' });
     const labelBreakdown = order.labelBreakdown.map((label) =>
       label.status === 'Not ready' && (!actor
         || (label.printerGroup === actor.primaryGroup
@@ -1200,6 +1194,10 @@ export function ControlSystemProvider({ children, database }: {
     if (!order) return;
     const comp = order.labelBreakdown.find((c) => c.category === category);
     if (!comp || comp.status !== 'Not ready') return;
+    if (order.csReady === 'N') {
+      showToast('Menunggu CS approval sebelum print.', 'warning');
+      return;
+    }
 
     if (actingPicId) {
       const actingPic = state.pics.find((p) => p.id === actingPicId);
@@ -1212,11 +1210,16 @@ export function ControlSystemProvider({ children, database }: {
       }
     }
 
-    const printDateStr = new Date().toLocaleDateString('en-US');
+    const printDateStr = new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Jakarta' });
     const updatedBreakdown = order.labelBreakdown.map((c) =>
       c.category === category ? { ...c, status: 'Printed' as const, printDate: printDateStr } : c
     );
     const remainingNotReady = updatedBreakdown.filter((c) => c.status === 'Not ready').length;
+    if (remainingNotReady === 0 && database?.role !== 'pic') {
+      await logOrderProgress(orderId, Math.max(0, order.qtyPrs - order.printedPrs),
+        actingPicId ?? comp.assignedPicId ?? undefined, updatedBreakdown);
+      return;
+    }
     const updatedOrder: TrackingOrder = {
       ...order,
       labelBreakdown: updatedBreakdown,
@@ -1329,104 +1332,39 @@ export function ControlSystemProvider({ children, database }: {
     showToast(`Stok ${materialCode} bertambah +${addedQty.toLocaleString('id-ID')}.`, 'success');
   };
 
-  const reallocateGroupCapacity = (
-    fromGroup: PrinterGroupId,
-    toGroup: PrinterGroupId,
-    amountPrs: number
-  ) => {
-    if (fromGroup === toGroup || amountPrs <= 0) return;
-    setState((prev) => {
-      const nextGroups = prev.printerGroups.map((g) => {
-        if (g.id === fromGroup) {
-          const nextPrs = Math.max(0, g.queuePrs - amountPrs);
-          return { ...g, queuePrs: nextPrs, queueDays: nextPrs === 0 ? 0 : Math.max(1, Math.round(nextPrs / g.dailyCapacityPrs)) };
-        }
-        if (g.id === toGroup) {
-          const nextPrs = g.queuePrs + amountPrs;
-          return { ...g, queuePrs: nextPrs, queueDays: nextPrs === 0 ? 0 : Math.max(1, Math.round(nextPrs / g.dailyCapacityPrs)) };
-        }
-        return g;
-      });
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
-      return { ...prev, printerGroups: nextGroups };
-    });
-    showToast(
-      `Beban ${amountPrs.toLocaleString('id-ID')} prs dialihkan dari ${fromGroup} ke ${toGroup}.`,
-      'success'
-    );
-  };
-
-  const addDailyOutputEntry = (
+  const addDailyOutputEntry = async (
     group: PrinterGroupId,
     addedPrs: number,
     downtimeMinutes: number,
     note: string
   ) => {
-    if (addedPrs <= 0) return;
-    setState((prev) => {
-      const now = new Date();
-      const isoToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const existingToday = prev.dailyOutputs.find((d) => d.isoDate === isoToday);
-      let nextOutputs: DailyOutputRecord[];
-      if (existingToday) {
-        nextOutputs = prev.dailyOutputs.map((d) =>
-          d.isoDate === isoToday
-            ? {
-                ...d,
-                outputPrs: d.outputPrs + addedPrs,
-                downtimeMinutes: d.downtimeMinutes + downtimeMinutes,
-                note: note ? (d.note ? `${d.note}; ${note}` : note) : d.note,
-                byGroup: {
-                  ...d.byGroup,
-                  [group]: (d.byGroup[group] ?? 0) + addedPrs,
-                },
-              }
-            : d
-        );
-      } else {
-        const newDay: DailyOutputRecord = {
-          dateLabel: formatShortDateId(now),
-          isoDate: isoToday,
-          outputPrs: addedPrs,
-          targetPrs: DAILY_CAPACITY_TARGET_PRS,
-          isPartial: true,
-          downtimeMinutes,
-          note: note || 'Input manual produksi',
-          byGroup: {
-            ADTP: group === 'ADTP' ? addedPrs : 0,
-            'Snap 700': group === 'Snap 700' ? addedPrs : 0,
-            'Snap 500': group === 'Snap 500' ? addedPrs : 0,
-            RFID: group === 'RFID' ? addedPrs : 0,
-          },
-          byPic: {},
-          lossReasonsByGroup: {},
-          lossReasonsByPic: {},
-        };
-        nextOutputs = [...prev.dailyOutputs, newDay];
-      }
+    if (addedPrs <= 0 || (database && !['super_user','manager'].includes(database.role))) return false;
+    const isoToday = wibDate();
+    if (!await commitOperation('daily_output_recorded', isoToday, 'dailyOutputs', (prev) => {
+      const nextOutputs = recordOutput(prev.dailyOutputs, isoToday, group, addedPrs, null, downtimeMinutes, note);
       const nextGroups = prev.printerGroups.map((g) => {
         if (g.id !== group) return g;
         const nextPrs = Math.max(0, g.queuePrs - addedPrs);
         return { ...g, queuePrs: nextPrs, queueDays: nextPrs === 0 ? 0 : Math.max(1, Math.round(nextPrs / Math.max(1, g.dailyCapacityPrs))) };
       });
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
       return {
         ...prev,
         dailyOutputs: nextOutputs,
         printerGroups: nextGroups,
       };
-    });
+    })) return false;
     showToast(`Output ${group} (+${addedPrs.toLocaleString('id-ID')} prs) berhasil disimpan.`, 'success');
+    return true;
   };
 
-  const updateDailyLossReason = (
+  const updateDailyLossReason = async (
     isoDate: string,
     targetType: 'pic' | 'group',
     targetId: string,
     reason: string
   ) => {
     const trimmed = reason.trim();
-    setState((prev) => {
+    if (!await commitOperation('daily_output_recorded', isoDate, 'dailyOutputs', (prev) => {
       const nextOutputs = prev.dailyOutputs.map((d) => {
         if (d.isoDate !== isoDate) return d;
         if (targetType === 'pic') {
@@ -1446,10 +1384,10 @@ export function ControlSystemProvider({ children, database }: {
         }
         return { ...d, lossReasonsByGroup: nextGroupReasons };
       });
-      if (sheetConfig) setHasUnsyncedSheetChanges(true);
       return { ...prev, dailyOutputs: nextOutputs };
-    });
+    })) return false;
     showToast(trimmed ? `Catatan loss (${trimmed}) disimpan.` : 'Catatan loss dihapus.', 'info');
+    return true;
   };
 
   const commitImport = async (
@@ -1952,7 +1890,6 @@ export function ControlSystemProvider({ children, database }: {
     flagOrderHambatan,
     requestMaterialRestock,
     receiveMaterialRestock,
-    reallocateGroupCapacity,
     addDailyOutputEntry,
     updateDailyLossReason,
     importParsedTrackingReport,

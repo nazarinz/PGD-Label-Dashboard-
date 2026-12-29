@@ -10,14 +10,14 @@ import {
   UploadHistoryItem,
 } from '../types';
 
-function formatTodayLabel(): string {
+export function formatTodayLabel(): string {
   const days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'];
-  const d = new Date();
-  return `${days[d.getDay()]} ${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  const d = new Date(Date.now() + 7 * 3600000);
+  return `${days[d.getUTCDay()]} ${String(d.getUTCDate()).padStart(2, '0')} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 
-export const TODAY_LABEL = formatTodayLabel();
+
 export const DAILY_CAPACITY_TARGET_PRS = 275000;
 export const CAPACITY_LIMIT_DAYS = 20;
 

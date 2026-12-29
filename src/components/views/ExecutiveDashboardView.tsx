@@ -7,7 +7,7 @@ import {
   formatCompactJuta,
   formatIndonesianNumber,
   LABEL_CATEGORIES,
-  TODAY_LABEL,
+  formatTodayLabel,
 } from '../../data/initialData';
 import type { LabelCategoryKey, NavSectionId } from '../../types';
 import { NavIcon, type NavIconName } from '../NavIcon';
@@ -166,7 +166,7 @@ export function ExecutiveDashboardView() {
     <div className="flex flex-col gap-5 sm:gap-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="mb-1.5 text-sm font-medium text-light-on-surface-variant">{TODAY_LABEL}{!todayCalendarStatus.isWorkday && ` · ${todayCalendarStatus.reason}`}</p>
+          <p className="mb-1.5 text-sm font-medium text-light-on-surface-variant">{formatTodayLabel()}{!todayCalendarStatus.isWorkday && ` · ${todayCalendarStatus.reason}`}</p>
           <h1 className="font-headline text-[clamp(1.8rem,4vw,2.6rem)] font-extrabold leading-tight tracking-[-0.045em]">
             Production Dashboard
           </h1>

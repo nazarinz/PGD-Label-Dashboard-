@@ -312,10 +312,10 @@ export function EvaluasiPerformaView() {
     setReasonDraft(existingReason);
   };
 
-  const handleSavePicReason = (e: React.FormEvent) => {
+  const handleSavePicReason = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPicId || !activeDayDetail) return;
-    updateDailyLossReason(activeDayDetail.isoDate, 'pic', editingPicId, reasonDraft);
+    if (!await updateDailyLossReason(activeDayDetail.isoDate, 'pic', editingPicId, reasonDraft)) return;
     setEditingPicId(null);
     setReasonDraft('');
   };

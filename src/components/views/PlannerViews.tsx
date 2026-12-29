@@ -513,7 +513,7 @@ export function JadwalTargetView() {
   const {
     printerGroups,
     poddQueueRisk,
-    reallocateGroupCapacity,
+    revision,
     todayIso,
     holidayIsoSet,
     workingDaysPerWeek,
@@ -522,10 +522,19 @@ export function JadwalTargetView() {
   const [toGroup, setToGroup] = useState<PrinterGroupId>('RFID');
   const [amountPrs, setAmountPrs] = useState<number>(250000);
 
+  const [simulation, setSimulation] = useState<typeof printerGroups | null>(null);
+  useEffect(() => { setSimulation(null); }, [revision]);
+  const available = printerGroups.find(g => g.id === fromGroup)?.queuePrs ?? 0;
+  const valid = fromGroup !== toGroup && Number.isSafeInteger(amountPrs) && amountPrs > 0 &&
+    amountPrs <= available && printerGroups.some(g => g.id === toGroup);
   const handleTransfer = (e: React.FormEvent) => {
     e.preventDefault();
-    if (fromGroup === toGroup || amountPrs <= 0) return;
-    reallocateGroupCapacity(fromGroup, toGroup, amountPrs);
+    if (!valid) return;
+    setSimulation(printerGroups.map(g => {
+      if (g.id !== fromGroup && g.id !== toGroup) return g;
+      const queuePrs = g.queuePrs + (g.id === fromGroup ? -amountPrs : amountPrs);
+      return { ...g, queuePrs, queueDays: Math.ceil(queuePrs / Math.max(1, g.dailyCapacityPrs)) };
+    }));
   };
 
   return (
@@ -544,7 +553,8 @@ export function JadwalTargetView() {
       ) : (
         <>
           <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
-            {printerGroups.map((grp) => {
+            {simulation && <button type="button" className="col-span-full text-brand-teal" onClick={() => setSimulation(null)}>Simulasi aktif · Kembali ke data aktual</button>}
+            {(simulation ?? printerGroups).map((grp) => {
               const riskCount = poddQueueRisk.get(grp.id) ?? 0;
               const est = estimateClearanceCalendarDate(todayIso, grp.queueDays, holidayIsoSet);
               return (
@@ -565,7 +575,7 @@ export function JadwalTargetView() {
                   )}
                   <div className="pt-2 border-t border-light-outline-variant flex items-center justify-between text-xs mt-auto">
                     <span className="text-light-on-surface-variant tabular-nums">
-                      {grp.machinesActive}/{grp.machinesTotal} mesin · {formatIndonesianNumber(grp.dailyCapacityPrs)}/hr
+                      {grp.machinesActive}/{grp.machinesTotal} mesin · {formatIndonesianNumber(grp.dailyCapacityPrs)}/hari
                     </span>
                     <span className={riskCount ? 'font-semibold text-status-critical' : 'font-semibold text-status-safe'}>
                       {riskCount ? `${riskCount} PO at risk` : 'On Track'}
@@ -578,9 +588,9 @@ export function JadwalTargetView() {
 
           <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
             <div>
-              <h2 className="font-headline text-headline-md text-light-on-surface">Reallocate Capacity</h2>
+              <h2 className="font-headline text-headline-md text-light-on-surface">Capacity Simulation</h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Pindahkan batch yang kompatibel dari grup dengan beban berlebih ke grup yang masih memiliki kapasitas tersedia
+                Simulasi lokal ini hanya mengubah estimasi antrean. Assignment PO dan PIC tetap sama. Maksimal {formatIndonesianNumber(available)} prs dari {fromGroup}.
               </p>
             </div>
 
@@ -629,10 +639,10 @@ export function JadwalTargetView() {
 
               <button
                 type="submit"
-                disabled={fromGroup === toGroup || amountPrs <= 0}
+                disabled={!valid}
                 className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap"
               >
-                Reallocate
+                Simulasikan
               </button>
             </form>
           </section>

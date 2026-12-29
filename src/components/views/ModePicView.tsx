@@ -1,7 +1,7 @@
 import { displayLabelType, displayLabelStatus } from '../../utils/displayLabels';
 import React, { useState } from 'react';
 import { useControlSystem } from '../../context/ControlSystemContext';
-import { formatIndonesianNumber, TODAY_LABEL } from '../../data/initialData';
+import { formatIndonesianNumber, formatTodayLabel } from '../../data/initialData';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { PriorityBasisToggle } from '../PriorityBasisToggle';
 import { achievementPct, assignedBatchItem, PRINT_BATCH_LIMIT, type PrintBatchItem } from '../../utils/printBatch';
@@ -45,7 +45,7 @@ export function ModePicView() {
         <header className="bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
           <div>
             <h1 className="font-headline text-headline-md text-light-on-surface">PIC Mode · Production Floor</h1>
-            <p className="font-body text-body-sm text-light-on-surface-variant">{TODAY_LABEL}</p>
+            <p className="font-body text-body-sm text-light-on-surface-variant">{formatTodayLabel()}</p>
           </div>
           <button
             type="button"
@@ -139,7 +139,7 @@ export function ModePicView() {
         <div>
           <h1 className="font-headline text-headline-md text-light-on-surface">PIC Mode · Production Floor</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            {TODAY_LABEL} · {activePic.machineCode} · {activePic.shift}
+            {formatTodayLabel()} · {activePic.machineCode} · {activePic.shift}
           </p>
         </div>
 
