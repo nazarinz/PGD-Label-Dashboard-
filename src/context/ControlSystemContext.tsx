@@ -1870,8 +1870,15 @@ export function ControlSystemProvider({ children, database }: {
     showToast('Seluruh data lokal telah dibersihkan. Silakan unggah file baru atau muat data dari Google Sheets.', 'info');
   };
 
+  // Full-access users already receive dailyOutputs. Derive the WIB current-day
+  // counters here rather than making the database rewrite its large response.
+  const viewPics = database && database.role !== 'pic' && database.role !== 'supervisor'
+    ? state.pics.map(pic => ({ ...pic, todayOutputPrs:
+        state.dailyOutputs.find(day => day.isoDate === wibDate())?.byPic?.[pic.id] ?? 0 }))
+    : state.pics;
   const value: ControlSystemContextValue = {
     ...state,
+    pics: viewPics,
     importBase: state,
     revision: databaseRevision.current,
     restoreVersion: async(target,expected) => {

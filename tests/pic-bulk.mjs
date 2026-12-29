@@ -43,6 +43,7 @@ insert into public.pgd_dashboard_members values ('${uid.supervisor}','supervisor
 await db.exec(localSql(fs.readFileSync(process.argv[3],'utf8')));
 await q('insert into pgd_dashboard_snapshot values(true,9,$1::jsonb,now(),null)',[JSON.stringify(fixture)]);
 await db.exec('begin;'+localSql(fs.readFileSync(new URL('../supabase/migrations/20261228223500_pgd_pic_bulk_realtime.sql',import.meta.url),'utf8'))+'commit;');
+await db.exec(fs.readFileSync(new URL('../supabase/migrations/20261229000800_pgd_fast_pic_access.sql',import.meta.url),'utf8'));
 assert.deepEqual((await snap()).payload, fixture);ok('migration does not modify existing payload');
 await asActor(uid.supervisor);
 assert.equal((await q('select revision from pgd_dashboard_revision'))[0].revision,9);
