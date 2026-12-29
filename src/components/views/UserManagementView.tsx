@@ -29,7 +29,7 @@ export function UserManagementView() {
   const [busy, setBusy] = useState(true);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [pendingRevocation, setPendingRevocation] = useState('');
+  const [pendingAction, setPendingAction] = useState<{ email: string; kind: 'revoke' | 'delete' } | null>(null);
 
   useEffect(() => {
     if (databaseRole !== 'super_user') return;
@@ -63,20 +63,32 @@ export function UserManagementView() {
     }
   };
 
-  const revoke = async (address: string) => {
+  const executeAction = async () => {
+    if (!pendingAction || busy) return;
+    const { email: address, kind } = pendingAction;
     setError('');
     setStatus('');
     setBusy(true);
     try {
-      await dashboardRpc('pgd_revoke_dashboard_access', { p_email: address });
-      setMembers(await dashboardRpc<Member[]>('pgd_list_dashboard_users'));
-      setPendingRevocation('');
-      setStatus(`Akses untuk ${address} dinonaktifkan.`);
+      await dashboardRpc(kind === 'revoke' ? 'pgd_revoke_dashboard_access' : 'pgd_delete_dashboard_invitation', { p_email: address });
+      setMembers(previous => kind === 'delete'
+        ? previous.filter(member => member.email !== address)
+        : previous.map(member => member.email === address ? { ...member, status: 'revoked' } : member));
+      setPendingAction(null);
+      setStatus(kind === 'delete' ? `Akses ${address} dihapus dari daftar.` : `Akses untuk ${address} dinonaktifkan.`);
+      try { setMembers(await dashboardRpc<Member[]>('pgd_list_dashboard_users')); }
+      catch { setError('Perubahan tersimpan, tetapi daftar belum dapat dimuat ulang. Silakan buka ulang menu ini.'); }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Penonaktifan akses belum tersimpan.');
+      setError(err instanceof Error ? err.message : 'Perubahan akses belum tersimpan.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const openAction = (address: string, kind: 'revoke' | 'delete') => {
+    setError('');
+    setStatus('');
+    setPendingAction({ email: address, kind });
   };
 
   return (
@@ -117,7 +129,7 @@ export function UserManagementView() {
         )}
         <button disabled={busy} className="rounded bg-brand-teal px-4 py-2 text-on-brand-teal disabled:opacity-50">Simpan akses</button>
       </form>
-      {error && <p role="alert" className="text-status-critical">{error}</p>}
+      {error && !pendingAction && <p role="alert" className="text-status-critical">{error}</p>}
       {status && <p role="status" className="text-status-safe">{status}</p>}
       <section aria-label="Daftar pengguna" className="overflow-x-auto rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-4">
         {busy && !members.length ? <p>Memuat pengguna…</p> : (
@@ -139,12 +151,13 @@ export function UserManagementView() {
                           setGroup(member.printer_group ?? 'ADTP');
                           setPicId(member.pic_id ?? '');
                         }}>Ubah</button>
-                        {member.status !== 'revoked' && (pendingRevocation === member.email ? (
-                          <>
-                            <button type="button" disabled={busy} className="text-status-critical" onClick={() => void revoke(member.email)}>Konfirmasi nonaktifkan</button>
-                            <button type="button" onClick={() => setPendingRevocation('')}>Batal</button>
-                          </>
-                        ) : <button type="button" disabled={busy} onClick={() => setPendingRevocation(member.email)}>Nonaktifkan</button>)}
+                        {member.status !== 'revoked' && <button type="button" disabled={busy}
+                          className="rounded border border-light-outline-variant px-2 py-1 text-status-critical hover:bg-light-surface-container-low disabled:opacity-50"
+                          onClick={() => openAction(member.email, 'revoke')}>Nonaktifkan</button>}
+                        {(member.status === 'expired' || member.status === 'revoked') && <button type="button" disabled={busy}
+                          className="rounded border border-light-outline-variant px-2 py-1 text-status-critical hover:bg-light-surface-container-low disabled:opacity-50"
+                          onClick={() => openAction(member.email, 'delete')}>Hapus</button>}
+
                       </div>
                     )}
                   </td>
@@ -154,6 +167,32 @@ export function UserManagementView() {
           </table>
         )}
       </section>
+      {pendingAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onKeyDown={event => { if (event.key === 'Escape' && !busy) setPendingAction(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="user-action-heading"
+            className="w-full max-w-md rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-5 shadow-xl">
+            <h2 id="user-action-heading" className="font-headline text-headline-md">
+              {pendingAction.kind === 'delete' ? 'Hapus akses pengguna?' : 'Nonaktifkan akses pengguna?'}
+            </h2>
+            <p className="mt-2 break-all font-semibold">{pendingAction.email}</p>
+            <p className="mt-2 text-sm text-light-on-surface-variant">
+              {pendingAction.kind === 'delete'
+                ? 'Akses kedaluwarsa atau dinonaktifkan akan dihapus dari daftar. Akun login, riwayat audit, dan data produksi tetap tersimpan.'
+                : 'Pengguna tidak dapat mengakses dashboard sampai akses diberikan kembali. Data produksi tetap aman.'}
+            </p>
+            {error && <p role="alert" className="mt-3 text-sm text-status-critical">{error}</p>}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus disabled={busy} onClick={() => { setPendingAction(null); setError(''); }}
+                className="rounded border border-light-outline-variant px-4 py-2 disabled:opacity-50">Batal</button>
+              <button type="button" disabled={busy} onClick={() => void executeAction()}
+                className="rounded bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
+                {busy ? 'Memproses…' : pendingAction.kind === 'delete' ? 'Konfirmasi hapus' : 'Konfirmasi nonaktifkan'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
