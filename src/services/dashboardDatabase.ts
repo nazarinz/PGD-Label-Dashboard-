@@ -37,7 +37,7 @@ export async function loadDatabaseDashboard(): Promise<DatabaseDashboard> {
     dashboardRpc<DatabaseDashboard>('pgd_dashboard_page', {p_start,p_revision}));
   const data = await read().catch(async (error: unknown) => {
     if (!(error instanceof Error) || !('code' in error) ||
-        (error.code !== 'PT409' && error.code !== '57014')) throw error;
+        error.code !== 'PT409') throw error;
     await new Promise(resolve => setTimeout(resolve, 750));
     return read();
   });
