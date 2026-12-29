@@ -1,3 +1,4 @@
+import { readDashboardPages } from './dashboardPages';
 import { createClient } from '@supabase/supabase-js';
 import type { PersistedState } from '../context/ControlSystemContext';
 import type { PrinterGroupId, TrackingOrder, UploadHistoryItem } from '../types';
@@ -31,12 +32,12 @@ export async function dashboardRpc<T>(name: string, args?: Record<string, unknow
 }
 
 export async function loadDatabaseDashboard(): Promise<DatabaseDashboard> {
-  // Retry only the initial snapshot read after a PostgreSQL statement timeout.
-  // Never replay dashboard edits, uploads, or permission failures.
-  const read = () => dashboardRpc<DatabaseDashboard>('pgd_dashboard_access');
+  // Only retry reads. Never combine results from different revisions.
+  const read = () => readDashboardPages((p_start,p_revision) =>
+    dashboardRpc<DatabaseDashboard>('pgd_dashboard_page', {p_start,p_revision}));
   const data = await read().catch(async (error: unknown) => {
-    if (!(error instanceof Error) || !('code' in error) || error.code !== '57014' ||
-        !/statement timeout/i.test(error.message)) throw error;
+    if (!(error instanceof Error) || !('code' in error) ||
+        (error.code !== 'PT409' && error.code !== '57014')) throw error;
     await new Promise(resolve => setTimeout(resolve, 750));
     return read();
   });
