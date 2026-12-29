@@ -1,3 +1,4 @@
+import { displayOrderStatus, displayUploadStatus } from '../../utils/displayLabels';
 import {ImportHistory} from '../ImportHistory';
 import {compareRows,reconcile,matKey,spareKey,dateKey,orderKey,orderSignature,uploadDay,uploadKind,wibDate} from '../../utils/importPolicy';
 async function fileHash(buffer:ArrayBuffer) {
@@ -45,20 +46,20 @@ export function OutputHarianView() {
   return (
     <div className="flex flex-col gap-section">
       <header>
-        <h1 className="font-headline text-headline-lg text-light-on-surface">Output Harian</h1>
+        <h1 className="font-headline text-headline-lg text-light-on-surface">Daily Output</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
-          Input hasil cetak per shift dan pantau pencapaian target harian {formatIndonesianNumber(DAILY_CAPACITY_TARGET_PRS)} prs
+          Catat output per shift dan pantau daily target {formatIndonesianNumber(DAILY_CAPACITY_TARGET_PRS)} prs
         </p>
       </header>
 
       {/* Input Output Form */}
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
         <h2 className="font-headline text-headline-md text-light-on-surface">
-          Input Output Hari Ini ({TODAY_LABEL})
+          Input Daily Output ({TODAY_LABEL})
         </h2>
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-gutter-md items-end">
           <label className="flex flex-col gap-1">
-            <span className="font-label text-label-sm text-light-on-surface-variant">Grup Printer</span>
+            <span className="font-label text-label-sm text-light-on-surface-variant">Printer Group</span>
             <select
               value={group}
               onChange={(e) => setGroup(e.target.value as PrinterGroupId)}
@@ -96,7 +97,7 @@ export function OutputHarianView() {
           </label>
 
           <label className="flex flex-col gap-1">
-            <span className="font-label text-label-sm text-light-on-surface-variant">Catatan</span>
+            <span className="font-label text-label-sm text-light-on-surface-variant">Remarks</span>
             <input
               type="text"
               value={note}
@@ -110,7 +111,7 @@ export function OutputHarianView() {
             type="submit"
             className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 transition-opacity whitespace-nowrap"
           >
-            Simpan Output
+            Save Output
           </button>
         </form>
       </section>
@@ -120,14 +121,14 @@ export function OutputHarianView() {
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
-              <th className="py-2.5 pr-3 font-medium">Tanggal</th>
+              <th className="py-2.5 pr-3 font-medium">Date</th>
               <th className="py-2.5 px-3 text-right font-medium">ADTP</th>
               <th className="py-2.5 px-3 text-right font-medium">Snap 700</th>
               <th className="py-2.5 px-3 text-right font-medium">Snap 500</th>
               <th className="py-2.5 px-3 text-right font-medium">RFID</th>
               <th className="py-2.5 px-3 text-right font-medium">Total Output</th>
               <th className="py-2.5 px-3 text-right font-medium">Downtime</th>
-              <th className="py-2.5 pl-3 font-medium">Catatan</th>
+              <th className="py-2.5 pl-3 font-medium">Remarks</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
@@ -197,7 +198,7 @@ export function StokMaterialView() {
     <div className="flex flex-col gap-section">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
         <div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">Stok Material</h1>
+          <h1 className="font-headline text-headline-lg text-light-on-surface">Material Stock</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
             <strong className="text-status-warning tabular-nums">{materialRiskCount} material</strong> dengan estimasi stok
             di bawah 3 hari kerja
@@ -214,7 +215,7 @@ export function StokMaterialView() {
                 : 'text-light-on-surface-variant'
             }`}
           >
-            Semua ({materials.length})
+            All ({materials.length})
           </button>
           <button
             type="button"
@@ -225,7 +226,7 @@ export function StokMaterialView() {
                 : 'text-light-on-surface-variant'
             }`}
           >
-            Kritis &lt; 3 Hari ({materialRiskCount})
+            Critical &lt; 3 Days ({materialRiskCount})
           </button>
         </div>
       </header>
@@ -234,13 +235,13 @@ export function StokMaterialView() {
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
-              <th className="py-2.5 pr-3 font-medium">Kode &amp; Material</th>
-              <th className="py-2.5 px-3 font-medium">Grup</th>
-              <th className="py-2.5 px-3 text-right font-medium">Stok Tersedia</th>
-              <th className="py-2.5 px-3 text-right font-medium">Pemakaian/Hr</th>
-              <th className="py-2.5 px-3 text-right font-medium">Estimasi Habis</th>
-              <th className="py-2.5 px-3 font-medium">PO Masuk</th>
-              <th className="py-2.5 pl-3 text-right font-medium">Aksi</th>
+              <th className="py-2.5 pr-3 font-medium">Material Code &amp; Name</th>
+              <th className="py-2.5 px-3 font-medium">Group</th>
+              <th className="py-2.5 px-3 text-right font-medium">Available Stock</th>
+              <th className="py-2.5 px-3 text-right font-medium">Daily Usage</th>
+              <th className="py-2.5 px-3 text-right font-medium">Est. Stockout</th>
+              <th className="py-2.5 px-3 font-medium">Incoming PO</th>
+              <th className="py-2.5 pl-3 text-right font-medium">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
@@ -298,11 +299,11 @@ export function StokMaterialView() {
                           onClick={() => requestMaterialRestock(mat.code)}
                           className="px-2.5 py-1 rounded bg-status-warning text-on-status-warning font-label text-label-sm hover:opacity-90"
                         >
-                          Buat PR
+                          Create PR
                         </button>
                       )}
                       {mat.restockRequested && (
-                        <span className="text-xs font-label text-brand-teal mr-1">PR Aktif</span>
+                        <span className="text-xs font-label text-brand-teal mr-1">Active PR</span>
                       )}
                       <button
                         type="button"
@@ -429,12 +430,12 @@ export function TrackingSearchView() {
           </label>
           <div className="flex flex-wrap items-center gap-gutter-sm">
             <select
-              aria-label="Filter kategori label belum print"
+              aria-label="Filter kategori pending label"
               value={labelCategoryFilter}
               onChange={(e) => setLabelCategoryFilter(e.target.value as 'Semua' | LabelCategoryKey)}
               className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm"
             >
-              <option value="Semua">Semua Kategori</option>
+              <option value="Semua">All Categories</option>
               {LABEL_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
                   Not Ready: {cat}
@@ -442,12 +443,12 @@ export function TrackingSearchView() {
               ))}
             </select>
             <select
-              aria-label="Filter grup printer"
+              aria-label="Filter printer group"
               value={groupFilter}
               onChange={(e) => setGroupFilter(e.target.value as 'Semua' | PrinterGroupId)}
               className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 text-body-sm"
             >
-              <option value="Semua">Semua Grup</option>
+              <option value="Semua">All Groups</option>
               <option value="ADTP">ADTP</option>
               <option value="Snap 700">Snap 700</option>
               <option value="Snap 500">Snap 500</option>
@@ -463,7 +464,7 @@ export function TrackingSearchView() {
                   : 'bg-light-surface border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface'
               }`}
             >
-              Hanya Not Ready
+              Not Ready Only
             </button>
           </div>
         </div>
@@ -473,9 +474,9 @@ export function TrackingSearchView() {
             <thead>
               <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
                 <th className="py-2.5 pr-3 font-medium">PO / SO</th>
-                <th className="py-2.5 px-3 font-medium">Buyer, Model &amp; Breakdown Sisa Label</th>
-                <th className="py-2.5 px-3 font-medium">Grup</th>
-                <th className="py-2.5 px-3 text-right font-medium">Cetak / Total</th>
+                <th className="py-2.5 px-3 font-medium">Buyer, Model &amp; Pending Labels</th>
+                <th className="py-2.5 px-3 font-medium">Group</th>
+                <th className="py-2.5 px-3 text-right font-medium">Printed / Total</th>
                 <th className="py-2.5 px-3 font-medium">
                   {priorityDateBasis === 'lpd' ? 'LPD / PODD' : 'PODD / LPD'}
                 </th>
@@ -550,7 +551,7 @@ export function TrackingSearchView() {
                             {formatIndonesianNumber(ord.printedPrs)} / {formatIndonesianNumber(ord.qtyPrs)}
                           </div>
                           <div className="text-xs text-light-on-surface-variant">
-                            {ord.status === 'Antre' ? 'Belum Print' : ord.status}
+                            {displayOrderStatus(ord.status)}
                           </div>
                         </td>
                         <td className="py-3 px-3 tabular-nums whitespace-nowrap">
@@ -622,7 +623,7 @@ export function TrackingSearchView() {
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Sebelumnya
+                Previous
               </button>
               <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
                 {safePage} / {totalPages}
@@ -633,7 +634,7 @@ export function TrackingSearchView() {
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Berikutnya
+                Next
               </button>
             </div>
           </div>
@@ -874,7 +875,7 @@ export function DataUpdateView() {
           onClick={resetAllData}
           className="px-3 py-2 rounded border border-light-outline-variant bg-light-surface-container-lowest hover:bg-light-surface-container-low font-label text-label-sm text-light-on-surface self-start"
         >
-          Hapus Semua Data Lokal
+          Reset Local Data
         </button>
       </header>
 
@@ -884,10 +885,10 @@ export function DataUpdateView() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-headline text-headline-md text-light-on-surface">
-              Penyimpanan Google Sheets
+              Google Sheets Sync
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Simpan dan muat seluruh tabel produksi (Orders, Output Harian, Material, PIC, Riwayat Upload) langsung di spreadsheet Google Anda
+              Simpan dan muat seluruh tabel produksi (Orders, Daily Output, Material, PIC, Upload History) langsung di spreadsheet Google Anda
             </p>
           </div>
           {googleUser && (
@@ -901,7 +902,7 @@ export function DataUpdateView() {
                 disabled={isSheetsBusy}
                 className="px-3 py-1.5 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low font-label text-label-sm text-light-on-surface"
               >
-                Keluar
+                Logout
               </button>
             </div>
           )}
@@ -912,8 +913,8 @@ export function DataUpdateView() {
             <div className="flex flex-col gap-1 max-w-xl">
               <strong className="font-label text-label-lg text-light-on-surface">
                 {googleUser
-                  ? 'Perbarui Sesi Google Sheets'
-                  : 'Masuk untuk Menghubungkan Google Sheets'}
+                  ? 'Reconnect Google Sheets'
+                  : 'Connect Google Sheets'}
               </strong>
               <p className="font-body text-body-sm text-light-on-surface-variant">
                 {googleUser
@@ -924,7 +925,7 @@ export function DataUpdateView() {
             <GoogleSignInButton
               onClick={() => void signInWithGoogle()}
               disabled={isSheetsBusy}
-              label={googleUser ? 'Hubungkan Ulang Google Sheets' : 'Sign in with Google'}
+              label={googleUser ? 'Reconnect Google Sheets' : 'Sign in with Google'}
             />
           </div>
         ) : sheetConfig ? (
@@ -941,8 +942,8 @@ export function DataUpdateView() {
                     }`}
                   >
                     {hasUnsyncedSheetChanges
-                      ? '· Terdapat perubahan lokal yang belum disimpan'
-                      : '· Tersinkronisasi'}
+                      ? '· Unsaved changes'
+                      : '· Synced'}
                   </span>
                 </div>
                 <span className="font-mono-num text-[11px] text-light-on-surface-variant break-all">
@@ -974,7 +975,7 @@ export function DataUpdateView() {
                 }
                 className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity"
               >
-                Simpan ke Google Sheets
+                Save to Google Sheets
               </button>
               <button
                 type="button"
@@ -1001,7 +1002,7 @@ export function DataUpdateView() {
                 Buat Spreadsheet Baru
               </strong>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Otomatis membuat file Google Sheets dengan 7 tab terstruktur (Orders, PrinterGroups, DailyOutputs, MaterialStocks, PicOperators, UploadHistory, Settings).
+                Otomatis membuat Google Sheets dengan 7 tab untuk order, printer group, daily output, material stock, PIC, upload history, dan settings.
               </p>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
@@ -1081,7 +1082,7 @@ export function DataUpdateView() {
 
           <div
             role="group"
-            aria-label="Pilih metode sumber data"
+            aria-label="Pilih data source"
             className="inline-flex flex-wrap rounded border border-light-outline-variant p-0.5 bg-light-surface self-start"
           >
             <button
@@ -1180,7 +1181,7 @@ export function DataUpdateView() {
                   onClick={handleParsePastedTable}
                   className="px-3.5 py-2 rounded border border-brand-teal text-brand-teal hover:bg-brand-teal/10 font-label text-label-sm disabled:opacity-40"
                 >
-                  Periksa Data Tabel
+                  Validate Data
                 </button>
               </div>
             </div>
@@ -1221,7 +1222,7 @@ export function DataUpdateView() {
           {sourceMode === 'python-json' && (
             <div className="bg-light-surface border border-light-outline-variant rounded p-3 text-xs flex flex-col gap-1">
               <span className="font-label text-label-sm text-light-on-surface">
-                Perintah Python ETL (3 File Excel ke dashboard_bundle.json):
+                Python ETL Command (3 File Excel ke dashboard_bundle.json):
               </span>
               <code className="font-mono-num text-[11px] text-brand-teal break-all">
                 python etl/label_etl.py --tracking Label_Tracking_Report.xlsx --daily PGD_Daily_Label_Printing_Report.xlsx --printer Printer_Material_Spare_Part_Label_Report.xlsx --out out
@@ -1244,25 +1245,25 @@ export function DataUpdateView() {
           {parsedBundle && (
             <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div>
-                <span className="text-light-on-surface-variant block">Order Aktif</span>
+                <span className="text-light-on-surface-variant block">Active Orders</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {formatIndonesianNumber(parsedBundle.orders.length)}
                 </strong>
               </div>
               <div>
-                <span className="text-light-on-surface-variant block">Hari Output</span>
+                <span className="text-light-on-surface-variant block">Output Days</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {parsedBundle.dailyOutputs?.length ?? 0} hari
                 </strong>
               </div>
               <div>
-                <span className="text-light-on-surface-variant block">Item Material</span>
+                <span className="text-light-on-surface-variant block">Material Items</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {parsedBundle.materials?.length ?? 0} item
                 </strong>
               </div>
               <div>
-                <span className="text-light-on-surface-variant block">Operator PIC</span>
+                <span className="text-light-on-surface-variant block">PIC</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {parsedBundle.pics?.length ?? 0} PIC
                 </strong>
@@ -1273,7 +1274,7 @@ export function DataUpdateView() {
           {parsedTracking && (
             <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div>
-                <span className="text-light-on-surface-variant block">Order Aktif</span>
+                <span className="text-light-on-surface-variant block">Active Orders</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {formatIndonesianNumber(parsedTracking.summary.totalRows)}
                 </strong>
@@ -1310,13 +1311,13 @@ export function DataUpdateView() {
           {parsedDaily && (
             <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 gap-3 text-xs">
               <div>
-                <span className="text-light-on-surface-variant block">Hari Output Terbaca</span>
+                <span className="text-light-on-surface-variant block">Output Days</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {parsedDaily.dailyOutputs.length} hari (s.d. {parsedDaily.latestDateLabel})
                 </strong>
               </div>
               <div>
-                <span className="text-light-on-surface-variant block">Baris Sumber</span>
+                <span className="text-light-on-surface-variant block">Source Rows</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {formatIndonesianNumber(parsedDaily.rowCount)} baris
                 </strong>
@@ -1327,7 +1328,7 @@ export function DataUpdateView() {
           {parsedPrinter && (
             <div className="border-t border-light-outline-variant pt-3 grid grid-cols-2 gap-3 text-xs">
               <div>
-                <span className="text-light-on-surface-variant block">Stok Material</span>
+                <span className="text-light-on-surface-variant block">Material Stock</span>
                 <strong className="font-label text-label-lg text-light-on-surface tabular-nums">
                   {parsedPrinter.materials.length} item
                 </strong>
@@ -1342,9 +1343,9 @@ export function DataUpdateView() {
           )}
 
           {review&&<section className="border-t border-light-outline-variant pt-3 text-xs flex flex-col gap-2">
-            <strong>Pratinjau perubahan · {review.unit}</strong>
+            <strong>Import Preview · {review.unit}</strong>
             {parsedDaily?<p>Periode file {parsedDaily.dailyOutputs[0]?.isoDate} – {review.reportDay}. Tanggal yang tidak tercantum tetap tersimpan.</p>:
-              <label>Tanggal laporan <input type="date" className="p-1 rounded border" value={reportDate} max={wibDate()} onChange={e=>setReportDate(e.target.value)}/></label>}
+              <label>Report Date <input type="date" className="p-1 rounded border" value={reportDate} max={wibDate()} onChange={e=>setReportDate(e.target.value)}/></label>}
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
               {Object.entries({Sebelum:review.summary.before,File:review.summary.incoming,Baru:review.summary.added,Berubah:review.summary.changed,Tetap:review.summary.same,'Tidak ada':review.summary.missing}).map(([label,n])=>
               <div key={label} className="bg-light-surface rounded p-2">{label}<strong className="block text-base">{n.toLocaleString('id-ID')}</strong></div>)}
@@ -1352,9 +1353,9 @@ export function DataUpdateView() {
             {overlapsLivePrint.length>0&&<div className="rounded border border-light-outline-variant p-2">
               <p className="font-semibold">Laporan mencakup hasil submit dashboard? ({overlapsLivePrint.map(d=>d.isoDate).join(', ')})</p>
               <select className="mt-1 rounded border p-1" value={dailyPrintCoverage===undefined?'':dailyPrintCoverage?'yes':'no'} onChange={e=>setDailyPrintCoverage(e.target.value===''?undefined:e.target.value==='yes')}>
-                <option value="">Pilih untuk mencegah hitung ganda</option>
-                <option value="yes">Sudah termasuk — gunakan output kumulatif laporan</option>
-                <option value="no">Belum termasuk — tambahkan hasil submit dashboard</option>
+                <option value="">Pilih untuk menghindari double count</option>
+                <option value="yes">Sudah termasuk — gunakan total report</option>
+                <option value="no">Belum termasuk — tambahkan output dashboard</option>
               </select>
             </div>}
             {parsedPrinter&&<p>{parsedPrinter.spares?.length??0} spare part terbaca. Gunakan tanggal stok aktual.</p>}
@@ -1369,7 +1370,7 @@ export function DataUpdateView() {
           {validationIssues.length > 0 && (
             <div className="border-t border-light-outline-variant pt-3 flex flex-col gap-1.5">
               <span className="font-label text-label-sm text-light-on-surface">
-                Catatan Validasi Data ({validationIssues.length})
+                Data Validation ({validationIssues.length})
               </span>
               <ul className="flex flex-col gap-1 text-xs">
                 {validationIssues.map((issue, i) => (
@@ -1402,21 +1403,21 @@ export function DataUpdateView() {
                 : !canImport
                 ? 'Akses Lihat'
                 : hasReadyData
-                ? (parsedTracking && parseError?.includes('Lanjutkan Impor Tracking') ? 'Lanjutkan Impor Tracking' : 'Terapkan Data ke Dashboard')
-                : 'Pilih File Terlebih Dahulu'}
+                ? (parsedTracking && parseError?.includes('Lanjutkan Impor Tracking') ? 'Lanjutkan Impor Tracking' : 'Apply to Dashboard')
+                : 'Pilih file terlebih dahulu'}
             </button>
           </div>
         </article>
 
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-          <h2 className="font-headline text-headline-md text-light-on-surface">Riwayat Unggahan</h2>
+          <h2 className="font-headline text-headline-md text-light-on-surface">Upload History</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
-                  <th className="py-2 pr-3 font-medium">Nama File</th>
-                  <th className="py-2 px-3 font-medium">Waktu Unggah</th>
-                  <th className="py-2 px-3 text-right font-medium">Baris</th>
+                  <th className="py-2 pr-3 font-medium">File Name</th>
+                  <th className="py-2 px-3 font-medium">Upload Time</th>
+                  <th className="py-2 px-3 text-right font-medium">Rows</th>
                   <th className="py-2 pl-3 font-medium">Status</th>
                 </tr>
               </thead>
@@ -1435,7 +1436,7 @@ export function DataUpdateView() {
                       <td className="py-2.5 px-3 text-right tabular-nums">
                         {formatIndonesianNumber(item.rowsProcessed)}
                       </td>
-                      <td className="py-2.5 pl-3 font-label text-label-sm text-status-safe">{item.status}</td>
+                      <td className="py-2.5 pl-3 font-label text-label-sm text-status-safe">{displayUploadStatus(item.status)}</td>
                     </tr>
                   ))
                 )}

@@ -15,7 +15,7 @@ type Member = {
 
 const groups: PrinterGroupId[] = ['ADTP', 'Snap 700', 'Snap 500', 'RFID'];
 const statuses: Record<Member['status'], string> = {
-  active: 'Aktif', pending: 'Menunggu masuk', expired: 'Kedaluwarsa', revoked: 'Dinonaktifkan',
+  active: 'Active', pending: 'Pending Login', expired: 'Expired', revoked: 'Inactive',
 };
 const formControl = 'rounded border border-light-outline-variant bg-light-surface px-3 py-2';
 
@@ -95,18 +95,18 @@ export function UserManagementView() {
   return (
     <div className="flex flex-col gap-6">
       <header>
-        <h1 className="font-headline text-headline-lg">Manajemen Pengguna</h1>
+        <h1 className="font-headline text-headline-lg">User Management</h1>
         <p className="mt-1 text-sm text-light-on-surface-variant">
-          Atur akses Manager, Supervisor, dan PIC. Pengguna baru dapat mengaktifkan akses lewat opsi Masuk lewat email.
+          Atur akses Manager, Supervisor, dan PIC. User baru dapat mengaktifkan akun melalui Login via Email.
         </p>
       </header>
       <form onSubmit={save} className="flex flex-wrap items-end gap-3 rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-4 text-sm">
         <label className="flex min-w-52 flex-1 flex-col gap-1">
-          Email pengguna
+          Email
           <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required className={formControl} />
         </label>
         <label className="flex flex-col gap-1">
-          Peran
+          Role
           <select value={role} onChange={(event) => setRole(event.target.value as ManagedRole)} className={formControl}>
             <option value="manager">Manager</option>
             <option value="supervisor">Supervisor</option>
@@ -114,28 +114,28 @@ export function UserManagementView() {
           </select>
         </label>
         {role === 'supervisor' && (
-          <label className="flex flex-col gap-1">Grup printer
+          <label className="flex flex-col gap-1">Printer Group
             <select value={group} onChange={(event) => setGroup(event.target.value as PrinterGroupId)} className={formControl}>
               {groups.map((item) => <option key={item}>{item}</option>)}
             </select>
           </label>
         )}
         {role === 'pic' && (
-          <label className="flex flex-col gap-1">Profil PIC
+          <label className="flex flex-col gap-1">PIC Profile
             <select value={picId} onChange={(event) => setPicId(event.target.value)} required className={formControl}>
               <option value="">Pilih PIC</option>
               {pics.map((pic) => <option key={pic.id} value={pic.id}>{pic.name} · {pic.primaryGroup}</option>)}
             </select>
           </label>
         )}
-        <button disabled={busy} className="rounded bg-brand-teal px-4 py-2 text-on-brand-teal disabled:opacity-50">Simpan akses</button>
+        <button disabled={busy} className="rounded bg-brand-teal px-4 py-2 text-on-brand-teal disabled:opacity-50">Save Access</button>
       </form>
       {error && !pendingAction && <p role="alert" className="text-status-critical">{error}</p>}
       {status && <p role="status" className="text-status-safe">{status}</p>}
-      <section aria-label="Daftar pengguna" className="overflow-x-auto rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-4">
-        {busy && !members.length ? <p>Memuat pengguna…</p> : (
+      <section aria-label="User List" className="overflow-x-auto rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-4">
+        {busy && !members.length ? <p>Memuat user…</p> : (
           <table className="w-full text-left text-sm">
-            <thead><tr>{['Email', 'Peran', 'Grup / profil', 'Status', 'Aksi'].map((label) => <th scope="col" className="p-2" key={label}>{label}</th>)}</tr></thead>
+            <thead><tr>{['Email', 'Role', 'Printer Group / PIC', 'Status', 'Action'].map((label) => <th scope="col" className="p-2" key={label}>{label}</th>)}</tr></thead>
             <tbody>
               {members.map((member) => (
                 <tr key={member.email} className="border-t border-light-outline-variant">
@@ -151,7 +151,7 @@ export function UserManagementView() {
                           setRole(member.role === 'pic' || member.role === 'supervisor' ? member.role : 'manager');
                           setGroup(member.printer_group ?? 'ADTP');
                           setPicId(member.pic_id ?? '');
-                        }}>Ubah</button>
+                        }}>Edit</button>
                         {member.status !== 'revoked' && <button type="button" disabled={busy}
                           className="rounded border border-light-outline-variant px-2 py-1 text-status-critical hover:bg-light-surface-container-low disabled:opacity-50"
                           onClick={() => openAction(member.email, 'revoke')}>Nonaktifkan</button>}
@@ -174,7 +174,7 @@ export function UserManagementView() {
           <section role="dialog" aria-modal="true" aria-labelledby="user-action-heading"
             className="w-full max-w-md rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-5 shadow-xl">
             <h2 id="user-action-heading" className="font-headline text-headline-md">
-              {pendingAction.kind === 'delete' ? 'Hapus pengguna permanen?' : 'Nonaktifkan akses pengguna?'}
+              {pendingAction.kind === 'delete' ? 'Hapus user permanen?' : 'Nonaktifkan akses user?'}
             </h2>
             <p className="mt-2 break-all font-semibold">{pendingAction.email}</p>
             <p className="mt-2 text-sm text-light-on-surface-variant">

@@ -88,13 +88,13 @@ function OutputLineChart({
   const x = (i: number) => 66 + (i + 0.5) * (width - 84) / Math.max(1, points.length);
   const y = (value: number) => 23 + (1 - value / max) * (bottom - 23);
   const series = [
-    { key: 'currentVal', label: 'Periode terbaru', color: '#087f72' },
-    { key: 'prevVal', label: 'Periode sebelumnya', color: '#596b86' },
+    { key: 'currentVal', label: 'Current Period', color: '#087f72' },
+    { key: 'prevVal', label: 'Previous Period', color: '#596b86' },
   ] as const;
   if (!points.length) return <p className="py-4 text-sm">Belum ada output untuk periode ini.</p>;
   return (
     <div className="overflow-x-auto">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full min-w-[520px]" role="img" aria-label="Grafik garis realisasi output harian dibanding target">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full min-w-[520px]" role="img" aria-label="Line Chart realisasi output harian dibanding target">
         {ticks.map((tick) => (
           <g key={tick} className="text-light-on-surface-variant">
             <text x="58" y={y(tick) + 4} textAnchor="end" fill="currentColor" fontSize="11">{formatCompactPrs(tick)}</text>
@@ -324,15 +324,15 @@ export function EvaluasiPerformaView() {
     return (
       <div className="flex flex-col gap-5">
         <header className="border-b border-light-outline-variant pb-3.5">
-          <h1 className="font-headline text-headline-lg text-light-on-surface">Evaluasi Performa</h1>
+          <h1 className="font-headline text-headline-lg text-light-on-surface">Performance Analysis</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
-            Perbandingan output harian serta catatan loss per grup printer dan PIC
+            Perbandingan output harian serta catatan loss per printer group dan PIC
           </p>
         </header>
         <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center flex flex-col items-center gap-3">
           <h2 className="font-headline text-headline-md text-light-on-surface">Belum ada data output harian</h2>
           <p className="font-body text-body-sm text-light-on-surface-variant max-w-md">
-            Silakan unggah laporan Daily Output atau file JSON hasil Python ETL pada menu Update Data untuk melihat evaluasi performa per grup printer dan PIC.
+            Silakan unggah laporan Daily Output atau file JSON hasil Python ETL pada menu Update Data untuk melihat evaluasi performa per printer group dan PIC.
           </p>
           <button
             type="button"
@@ -351,7 +351,7 @@ export function EvaluasiPerformaView() {
       {/* Header & Controls */}
       <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-gutter-md border-b border-light-outline-variant pb-3.5">
         <div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">Evaluasi Performa</h1>
+          <h1 className="font-headline text-headline-lg text-light-on-surface">Performance Analysis</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
             Output produksi {currRangeLabel}{prevWeek.length > 0 ? ` dibanding ${prevRangeLabel}` : ''}
           </p>
@@ -365,9 +365,9 @@ export function EvaluasiPerformaView() {
           >
             {(
               [
-                { id: 'both', label: 'Grafik & tabel' },
-                { id: 'chart', label: 'Grafik garis' },
-                { id: 'table', label: 'Tabel' },
+                { id: 'both', label: 'Chart & Table' },
+                { id: 'chart', label: 'Line Chart' },
+                { id: 'table', label: 'Table' },
               ] as const
             ).map((mode) => (
               <button
@@ -393,9 +393,9 @@ export function EvaluasiPerformaView() {
           >
             {(
               [
-                { id: 'ringkasan', label: 'Ringkasan' },
-                { id: 'printer', label: 'Per Printer' },
-                { id: 'pic', label: 'Per PIC' },
+                { id: 'ringkasan', label: 'Overview' },
+                { id: 'printer', label: 'By Printer' },
+                { id: 'pic', label: 'By PIC' },
               ] as const
             ).map((tab) => (
               <button
@@ -420,7 +420,7 @@ export function EvaluasiPerformaView() {
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
-            Output Minggu Ini
+            Weekly Output
           </p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
             {formatIndonesianNumber(currTotalWeek)}{' '}
@@ -437,7 +437,7 @@ export function EvaluasiPerformaView() {
 
         <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
-            Rata-rata Harian
+            Daily Average
           </p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
             {formatIndonesianNumber(currFullAvg)}{' '}
@@ -454,7 +454,7 @@ export function EvaluasiPerformaView() {
 
         <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
-            Downtime Mingguan
+            Weekly Downtime
           </p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
             {currDowntime}{' '}
@@ -470,11 +470,11 @@ export function EvaluasiPerformaView() {
 
         <article className="pgd-summary-card px-4 py-3.5 flex flex-col justify-between gap-1">
           <p className="font-label text-label-sm text-light-on-surface-variant">
-            Efisiensi PIC
+            PIC Efficiency
           </p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">{avgPicEfficiency}%</p>
           <p className="font-mono-num text-[11px] text-light-on-surface-variant">
-            {pics.length} PIC aktif · 4 grup printer
+            {pics.length} PIC aktif · 4 printer group
           </p>
         </article>
       </section>
@@ -484,10 +484,10 @@ export function EvaluasiPerformaView() {
         <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="font-headline text-headline-md text-light-on-surface">
-              Tren Output Harian: Minggu Ini vs Minggu Lalu
+              Daily Output Trend: This Week vs Last Week
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Output harian dalam prs (basis {workingDaysPerWeek} hari kerja/minggu · Sen–Jum, dikecualikan akhir pekan &amp; tanggal merah). Klik batang grafik untuk detail dan catatan loss.
+              Daily Output dalam prs (basis {workingDaysPerWeek} hari kerja/minggu · Sen–Jum, dikecualikan akhir pekan &amp; tanggal merah). Klik batang grafik untuk detail dan catatan loss.
             </p>
             {nonWorkdays.length > 0 && (
               <p className="font-mono-num text-[11px] text-light-on-surface-variant mt-1">
@@ -506,9 +506,9 @@ export function EvaluasiPerformaView() {
             <div className="inline-flex rounded-md border border-light-outline-variant p-0.5 bg-light-surface">
               {(
                 [
-                  { id: 'total', label: 'Semua Grup' },
-                  { id: 'printer', label: 'Grup Printer' },
-                  { id: 'pic', label: 'Per PIC' },
+                  { id: 'total', label: 'All Groups' },
+                  { id: 'printer', label: 'Printer Group' },
+                  { id: 'pic', label: 'By PIC' },
                 ] as const
               ).map((dim) => (
                 <button
@@ -528,7 +528,7 @@ export function EvaluasiPerformaView() {
 
             {heroDimension === 'printer' && (
               <select
-                aria-label="Pilih grup printer"
+                aria-label="Pilih printer group"
                 value={selectedPrinter}
                 onChange={(e) => setSelectedPrinter(e.target.value as PrinterGroupId)}
                 className="rounded-md border border-light-outline-variant bg-light-surface-container-low px-3 py-1.5 font-label text-[12px] text-light-on-surface"
@@ -543,7 +543,7 @@ export function EvaluasiPerformaView() {
 
             {heroDimension === 'pic' && (
               <select
-                aria-label="Pilih PIC operator"
+                aria-label="Pilih PIC"
                 value={selectedPicId}
                 onChange={(e) => setSelectedPicId(e.target.value)}
                 className="rounded-md border border-light-outline-variant bg-light-surface-container-low px-3 py-1.5 font-label text-[12px] text-light-on-surface"
@@ -602,11 +602,11 @@ export function EvaluasiPerformaView() {
                 <table className="w-full text-left border-collapse font-mono-num text-[11px]">
                   <thead>
                     <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-[11px]">
-                      <th className="py-2 px-2">Hari</th>
-                      <th className="py-2 px-2 text-right">Minggu Ini</th>
-                      <th className="py-2 px-2 text-right">Minggu Lalu</th>
-                      <th className="py-2 px-2 text-right">Selisih</th>
-                      <th className="py-2 px-2">Penyebab Loss</th>
+                      <th className="py-2 px-2">Day</th>
+                      <th className="py-2 px-2 text-right">This Week</th>
+                      <th className="py-2 px-2 text-right">Last Week</th>
+                      <th className="py-2 px-2 text-right">Variance</th>
+                      <th className="py-2 px-2">Loss Reason</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-light-outline-variant/40 tabular-nums">
@@ -674,7 +674,7 @@ export function EvaluasiPerformaView() {
             <div className="flex items-baseline justify-between border-b border-light-outline-variant pb-2">
               <div>
                 <p className="font-label text-[11px] text-brand-teal font-medium">
-                  Detail harian
+                  Daily Detail
                 </p>
                 <h3 className="font-headline text-[15px] font-bold text-light-on-surface mt-0.5">
                   {activeDayDetail.dayName}, {activeDayDetail.currentDate} vs {activeDayDetail.prevDate}
@@ -686,13 +686,13 @@ export function EvaluasiPerformaView() {
             </div>
 
             <p className="font-body text-[12px] text-light-on-surface-variant">
-              <strong className="text-light-on-surface">Catatan:</strong> {activeDayDetail.currentNote}
+              <strong className="text-light-on-surface">Remarks:</strong> {activeDayDetail.currentNote}
             </p>
 
-            {/* Per Printer on Selected Day */}
+            {/* By Printer on Selected Day */}
             <div>
               <p className="font-label text-[11.5px] font-semibold text-light-on-surface mb-1.5">
-                Output per Grup Printer
+                Output by Printer Group
               </p>
               <div className="flex flex-col gap-1.5 font-mono-num text-[11px] tabular-nums">
                 {printerGroups.map((g) => {
@@ -724,10 +724,10 @@ export function EvaluasiPerformaView() {
               </div>
             </div>
 
-            {/* Per PIC Operator on Selected Day + Inline Edit */}
+            {/* By PIC on Selected Day + Inline Edit */}
             <div className="pt-2 border-t border-light-outline-variant">
               <p className="font-label text-[11.5px] font-semibold text-light-on-surface mb-1.5">
-                Output per PIC
+                Output by PIC
               </p>
               <div className="flex flex-col gap-1.5 font-mono-num text-[10.5px] tabular-nums">
                 {pics.map((pic) => {
@@ -775,7 +775,7 @@ export function EvaluasiPerformaView() {
                             type="text"
                             value={reasonDraft}
                             onChange={(e) => setReasonDraft(e.target.value)}
-                            placeholder="Tulis penyebab loss..."
+                            placeholder="Tulis loss reason..."
                             className="w-full rounded border border-light-outline-variant bg-light-surface px-2 py-1 text-[11px] font-body text-light-on-surface"
                           />
                           <div className="flex flex-wrap gap-1.5">
@@ -818,13 +818,13 @@ export function EvaluasiPerformaView() {
 
       {/* Section 2: 4-Column Printer Group Comparison */}
       {(sectionTab === 'printer') && (
-        <section aria-label="Perbandingan Mingguan per Grup Printer" className="flex flex-col gap-3">
+        <section aria-label="Weekly Comparison by Printer Group" className="flex flex-col gap-3">
           <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
             <h2 className="font-headline text-headline-md text-light-on-surface">
-              Performa per Grup Printer
+              Printer Group Performance
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Output harian vs kapasitas dan catatan loss mingguan
+              Daily Output vs kapasitas dan catatan loss mingguan
             </p>
           </div>
 
@@ -916,14 +916,14 @@ export function EvaluasiPerformaView() {
           {showTables && (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-4 flex flex-col gap-3">
               <h3 className="font-headline text-title-sm text-light-on-surface">
-                Matriks Output &amp; Loss per Grup Printer
+                Matriks Output &amp; Loss per Printer Group
               </h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse font-mono-num text-[11px]">
                   <thead>
                     <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-[11px]">
-                      <th className="py-2 pr-3">Grup Printer</th>
-                      <th className="py-2 px-2">Baris</th>
+                      <th className="py-2 pr-3">Printer Group</th>
+                      <th className="py-2 px-2">Rows</th>
                       {currWeek.map((curr, idx) => (
                         <th key={curr.isoDate} className="py-2 px-2 text-right whitespace-nowrap">
                           {getIndonesianDayShortName(curr.isoDate)} {curr.dateLabel.slice(0, 2)}/{prevWeek[idx]?.dateLabel.slice(0, 2) ?? '-'}
@@ -944,7 +944,7 @@ export function EvaluasiPerformaView() {
                               {grp.name}
                             </td>
                             <td className="py-2 px-2 text-light-on-surface-variant whitespace-nowrap font-body">
-                              Produksi (prs)
+                              Output (prs)
                             </td>
                             {currWeek.map((curr, idx) => {
                               const cVal = curr.byGroup[grp.id] ?? 0;
@@ -978,7 +978,7 @@ export function EvaluasiPerformaView() {
                             </td>
                           </tr>
                           <tr className="bg-light-surface-container-low/30">
-                            <td className="py-1.5 px-2 text-status-warning whitespace-nowrap font-body">Loss / Kendala</td>
+                            <td className="py-1.5 px-2 text-status-warning whitespace-nowrap font-body">Loss Reason</td>
                             {currWeek.map((curr) => {
                               const reason = getGroupLossReason(curr, grp.id);
                               return (
@@ -1005,13 +1005,13 @@ export function EvaluasiPerformaView() {
         </section>
       )}
 
-      {/* Section 3: 6-Column Operator PIC Cards + Matrix */}
+      {/* Section 3: 6-Column PIC Cards + Matrix */}
       {(sectionTab === 'pic') && (
-        <section aria-label="Performa per PIC Operator" className="flex flex-col gap-3">
+        <section aria-label="PIC Performance" className="flex flex-col gap-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Performa per PIC Operator
+                PIC Performance
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
                 {filteredPics.length} PIC aktif · Klik kartu untuk menampilkan tren PIC di grafik utama
@@ -1102,7 +1102,7 @@ export function EvaluasiPerformaView() {
                       <span className="font-semibold text-light-on-surface">{formatIndonesianNumber(currSum)}</span>
                     </div>
                     <div className="flex justify-between font-mono-num text-[10px] tabular-nums">
-                      <span className="text-light-on-surface-variant">Minggu lalu:</span>
+                      <span className="text-light-on-surface-variant">Last Week:</span>
                       <span className={delta >= 0 ? 'text-status-safe' : 'text-status-warning'}>
                         {formatCompactPrs(prevSum)} ({delta >= 0 ? `+${delta}%` : `${delta}%`})
                       </span>
@@ -1149,15 +1149,15 @@ export function EvaluasiPerformaView() {
                 <table className="w-full text-left border-collapse font-mono-num text-[11px]">
                   <thead>
                     <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-[11px]">
-                      <th className="py-2 pr-3">PIC / Mesin</th>
-                      <th className="py-2 px-2">Baris</th>
+                      <th className="py-2 pr-3">PIC / Machine</th>
+                      <th className="py-2 px-2">Rows</th>
                       {currWeek.map((curr, idx) => (
                         <th key={curr.isoDate} className="py-2 px-2 text-right whitespace-nowrap">
                           {getIndonesianDayShortName(curr.isoDate)} {curr.dateLabel.slice(0, 2)}/{prevWeek[idx]?.dateLabel.slice(0, 2) ?? '-'}
                         </th>
                       ))}
                       <th className="py-2 px-2 text-right whitespace-nowrap">Total {currWeek.length} Hr Kerja</th>
-                      <th className="py-2 pl-2 text-right">Efisiensi</th>
+                      <th className="py-2 pl-2 text-right">Efficiency</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-light-outline-variant/60 tabular-nums">
@@ -1178,7 +1178,7 @@ export function EvaluasiPerformaView() {
                               </div>
                             </td>
                             <td className="py-2 px-2 text-light-on-surface-variant whitespace-nowrap font-body">
-                              Produksi (prs)
+                              Output (prs)
                             </td>
                             {currWeek.map((curr, idx) => {
                               const cVal = getPicValue(curr, pic.id);
@@ -1225,7 +1225,7 @@ export function EvaluasiPerformaView() {
                             </td>
                           </tr>
                           <tr className="bg-light-surface-container-low/30">
-                            <td className="py-1.5 px-2 text-status-warning whitespace-nowrap font-body">Loss / Kendala</td>
+                            <td className="py-1.5 px-2 text-status-warning whitespace-nowrap font-body">Loss Reason</td>
                             {currWeek.map((curr) => {
                               const reason = getPicLossReason(curr, pic.id);
                               return (

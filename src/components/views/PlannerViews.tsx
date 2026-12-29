@@ -1,3 +1,4 @@
+import { displayOrderStatus, displayLabelType } from '../../utils/displayLabels';
 import { CsCorrectionPanel } from '../CsCorrectionPanel';
 import React, { useEffect, useState } from 'react';
 import { useControlSystem } from '../../context/ControlSystemContext';
@@ -62,10 +63,10 @@ export function MendesakView() {
     <div className="flex flex-col gap-section">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
         <div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">Daftar Mendesak</h1>
+          <h1 className="font-headline text-headline-lg text-light-on-surface">Urgent Orders</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Belum print kritis: <strong className="text-status-critical tabular-nums">{urgentItemCount} item</strong>{' '}
-            ({formatIndonesianNumber(urgentTotalPrs)} prs) melewati {priorityBasisLabel} atau mendekati tenggat waktu
+            Pending print urgent: <strong className="text-status-critical tabular-nums">{urgentItemCount} item</strong>{' '}
+            ({formatIndonesianNumber(urgentTotalPrs)} prs) melewati {priorityBasisLabel} atau mendekati deadline
           </p>
         </div>
 
@@ -73,9 +74,9 @@ export function MendesakView() {
           <div className="inline-flex rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low">
             {(
               [
-                { id: 'semua', label: 'Semua' },
+                { id: 'semua', label: 'All' },
                 { id: 'lewat-podd', label: `Melewati ${priorityBasisLabel}` },
-                { id: 'kritis', label: 'Kritis ≤ 2 Hr Kerja' },
+                { id: 'kritis', label: 'Critical ≤ 2 Workdays' },
               ] as const
             ).map((tab) => (
               <button
@@ -121,11 +122,11 @@ export function MendesakView() {
               <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
                 <th className="py-2.5 pr-3 font-medium">PO / SO</th>
                 <th className="py-2.5 px-3 font-medium">Buyer &amp; Label</th>
-                <th className="py-2.5 px-3 font-medium">Grup</th>
-                <th className="py-2.5 px-3 text-right font-medium">Sisa Cetak</th>
+                <th className="py-2.5 px-3 font-medium">Group</th>
+                <th className="py-2.5 px-3 text-right font-medium">Print Backlog</th>
                 <th className="py-2.5 px-3 font-medium">{priorityBasisLabel}</th>
                 <th className="py-2.5 px-3 font-medium">PIC</th>
-                <th className="py-2.5 pl-3 text-right font-medium">Aksi</th>
+                <th className="py-2.5 pl-3 text-right font-medium">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
@@ -155,7 +156,7 @@ export function MendesakView() {
                             {formatBuyerDisplay(ord)}
                             {ord.modelName ? ` · ${ord.modelName}` : ''}
                           </div>
-                          <div className="text-light-on-surface-variant">{ord.labelType}</div>
+                          <div className="text-light-on-surface-variant">{displayLabelType(ord.labelType)}</div>
                           <OrderLabelInlineSummary order={ord} />
                           {ord.notes && (
                             <div className="text-xs text-status-warning mt-1">{ord.notes}</div>
@@ -175,10 +176,10 @@ export function MendesakView() {
                             }`}
                           >
                             {ord.daysDelta < 0
-                              ? `Melewati ${Math.abs(ord.daysDelta)} hr kerja`
+                              ? `Melewati ${Math.abs(ord.daysDelta)} hari kerja`
                               : ord.daysDelta === 0
                               ? 'Hari ini'
-                              : `+${ord.daysDelta} hr kerja`}
+                              : `+${ord.daysDelta} hari kerja`}
                           </span>
                           <div className="text-xs text-light-on-surface-variant tabular-nums">
                             {ord.priorityDate ?? ord.poddDate}
@@ -277,7 +278,7 @@ export function MendesakView() {
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Sebelumnya
+                Previous
               </button>
               <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
                 {safeUrgentPage} / {totalUrgentPages}
@@ -288,7 +289,7 @@ export function MendesakView() {
                 onClick={() => setPage((p) => Math.min(totalUrgentPages, p + 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Berikutnya
+                Next
               </button>
             </div>
           </div>
@@ -333,9 +334,9 @@ export function DeadlineLabelView() {
     <div className="flex flex-col gap-section">
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
         <div>
-          <h1 className="font-headline text-headline-lg text-light-on-surface">Deadline Label</h1>
+          <h1 className="font-headline text-headline-lg text-light-on-surface">Label Deadline</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
-            Urutan deadline cetak label berdasarkan jadwal {priorityBasisLabel}
+            Prioritas print label berdasarkan {priorityBasisLabel}
           </p>
         </div>
 
@@ -343,10 +344,10 @@ export function DeadlineLabelView() {
           <div className="inline-flex flex-wrap rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low">
             {(
               [
-                { id: 'semua', label: 'Semua' },
+                { id: 'semua', label: 'All' },
                 { id: 'lewat', label: `Melewati ${priorityBasisLabel}` },
-                { id: '3hari', label: '0–3 Hr Kerja' },
-                { id: '7hari', label: '4–7 Hr Kerja' },
+                { id: '3hari', label: '0–3 Workdays' },
+                { id: '7hari', label: '4–7 Workdays' },
               ] as const
             ).map((f) => (
               <button
@@ -370,12 +371,12 @@ export function DeadlineLabelView() {
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
-              <th className="py-2.5 pr-3 font-medium">Deadline Label</th>
+              <th className="py-2.5 pr-3 font-medium">Label Deadline</th>
               <th className="py-2.5 px-3 font-medium">Acuan {priorityBasisLabel}</th>
               <th className="py-2.5 px-3 font-medium">PO / Style</th>
-              <th className="py-2.5 px-3 font-medium">Buyer, Material &amp; Sisa Label</th>
-              <th className="py-2.5 px-3 font-medium">Grup</th>
-              <th className="py-2.5 px-3 text-right font-medium">Progres</th>
+              <th className="py-2.5 px-3 font-medium">Buyer, Material &amp; Pending Labels</th>
+              <th className="py-2.5 px-3 font-medium">Group</th>
+              <th className="py-2.5 px-3 text-right font-medium">Progress</th>
               <th className="py-2.5 pl-3 text-right font-medium">Detail</th>
             </tr>
           </thead>
@@ -434,7 +435,7 @@ export function DeadlineLabelView() {
                         {formatIndonesianNumber(ord.printedPrs)} / {formatIndonesianNumber(ord.qtyPrs)}
                       </div>
                       <div className="text-xs text-light-on-surface-variant">
-                        {ord.status === 'Antre' ? 'Belum Print' : ord.status}
+                        {displayOrderStatus(ord.status)}
                       </div>
                       <div className="w-24 ml-auto h-1.5 bg-light-surface-container-low rounded-xs mt-1 overflow-hidden">
                         <div className="h-full bg-brand-teal" style={{ width: `${Math.min(100, pct)}%` }} />
@@ -487,7 +488,7 @@ export function DeadlineLabelView() {
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Sebelumnya
+                Previous
               </button>
               <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
                 {safeDeadlinePage} / {totalDeadlinePages}
@@ -498,7 +499,7 @@ export function DeadlineLabelView() {
                 onClick={() => setPage((p) => Math.min(totalDeadlinePages, p + 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Berikutnya
+                Next
               </button>
             </div>
           </div>
@@ -530,7 +531,7 @@ export function JadwalTargetView() {
   return (
     <div className="flex flex-col gap-section">
       <header>
-        <h1 className="font-headline text-headline-lg text-light-on-surface">Jadwal &amp; Target Kapasitas</h1>
+        <h1 className="font-headline text-headline-lg text-light-on-surface">Capacity Planning</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
           Estimasi memakai {workingDaysPerWeek} hari kerja/minggu. Sorotan muncul jika cetak diperkirakan selesai lewat 7 hari kerja sebelum PODD.
         </p>
@@ -538,7 +539,7 @@ export function JadwalTargetView() {
 
       {printerGroups.length === 0 ? (
         <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center text-body-sm text-light-on-surface-variant">
-          Belum ada data kapasitas grup printer. Silakan unggah data pada menu Update Data terlebih dahulu.
+          Belum ada data kapasitas printer group. Silakan unggah data pada menu Update Data terlebih dahulu.
         </section>
       ) : (
         <>
@@ -552,13 +553,13 @@ export function JadwalTargetView() {
                   className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col gap-gutter-sm"
                 >
                   <span className="font-headline text-headline-md text-light-on-surface">{grp.name}</span>
-                  <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">{grp.queueDays} hr kerja</p>
+                  <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">{grp.queueDays} hari kerja</p>
                   <p className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
-                    Belum print: {formatCompactJuta(grp.queuePrs)} prs
+                    Pending Print: {formatCompactJuta(grp.queuePrs)} prs
                   </p>
                   {grp.queueDays > 0 && (
                     <p className="font-mono-num text-[11px] text-brand-teal tabular-nums">
-                      Est. selesai: {est.finishLabel}
+                      Est. Finish: {est.finishLabel}
                       {est.skippedHolidays > 0 ? ` (lewati ${est.skippedHolidays} tgl merah)` : ''}
                     </p>
                   )}
@@ -567,7 +568,7 @@ export function JadwalTargetView() {
                       {grp.machinesActive}/{grp.machinesTotal} mesin · {formatIndonesianNumber(grp.dailyCapacityPrs)}/hr
                     </span>
                     <span className={riskCount ? 'font-semibold text-status-critical' : 'font-semibold text-status-safe'}>
-                      {riskCount ? `${riskCount} PO berisiko` : 'Dalam batas'}
+                      {riskCount ? `${riskCount} PO at risk` : 'On Track'}
                     </span>
                   </div>
                 </article>
@@ -577,7 +578,7 @@ export function JadwalTargetView() {
 
           <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
             <div>
-              <h2 className="font-headline text-headline-md text-light-on-surface">Alihkan Beban Antar Grup</h2>
+              <h2 className="font-headline text-headline-md text-light-on-surface">Reallocate Capacity</h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
                 Pindahkan batch yang kompatibel dari grup dengan beban berlebih ke grup yang masih memiliki kapasitas tersedia
               </p>
@@ -585,7 +586,7 @@ export function JadwalTargetView() {
 
             <form onSubmit={handleTransfer} className="grid grid-cols-1 sm:grid-cols-4 gap-gutter-md items-end">
               <label className="flex flex-col gap-1">
-                <span className="font-label text-label-sm text-light-on-surface-variant">Dari Grup</span>
+                <span className="font-label text-label-sm text-light-on-surface-variant">From Group</span>
                 <select
                   value={fromGroup}
                   onChange={(e) => setFromGroup(e.target.value as PrinterGroupId)}
@@ -593,14 +594,14 @@ export function JadwalTargetView() {
                 >
                   {printerGroups.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {g.name} ({g.queueDays} hr kerja)
+                      {g.name} ({g.queueDays} hari kerja)
                     </option>
                   ))}
                 </select>
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="font-label text-label-sm text-light-on-surface-variant">Ke Grup Tujuan</span>
+                <span className="font-label text-label-sm text-light-on-surface-variant">To Group</span>
                 <select
                   value={toGroup}
                   onChange={(e) => setToGroup(e.target.value as PrinterGroupId)}
@@ -608,14 +609,14 @@ export function JadwalTargetView() {
                 >
                   {printerGroups.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {g.name} ({g.queueDays} hr kerja)
+                      {g.name} ({g.queueDays} hari kerja)
                     </option>
                   ))}
                 </select>
               </label>
 
               <label className="flex flex-col gap-1">
-                <span className="font-label text-label-sm text-light-on-surface-variant">Jumlah (prs)</span>
+                <span className="font-label text-label-sm text-light-on-surface-variant">Qty (prs)</span>
                 <input
                   type="number"
                   min={10000}
@@ -631,7 +632,7 @@ export function JadwalTargetView() {
                 disabled={fromGroup === toGroup || amountPrs <= 0}
                 className="px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap"
               >
-                Alihkan Beban
+                Reallocate
               </button>
             </form>
           </section>
@@ -655,15 +656,15 @@ export function PenugasanPicView() {
   return (
     <div className="flex flex-col gap-section">
       <header>
-        <h1 className="font-headline text-headline-lg text-light-on-surface">Penugasan PIC</h1>
+        <h1 className="font-headline text-headline-lg text-light-on-surface">PIC Assignment</h1>
         <p className="font-body text-body-sm text-light-on-surface-variant">
-          Pembagian batch cetak ke operator per shift dan pantauan output harian
+          Assign batch print ke PIC per shift dan monitor daily output.
         </p>
       </header>
 
       {pics.length === 0 ? (
         <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center text-body-sm text-light-on-surface-variant">
-          Belum ada data operator PIC. Silakan unggah laporan Printer &amp; Material atau file JSON Python ETL pada menu Update Data.
+          Belum ada data PIC. Silakan unggah laporan Printer &amp; Material atau file JSON Python ETL pada menu Update Data.
         </section>
       ) : (
         <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-md">
@@ -697,7 +698,7 @@ export function PenugasanPicView() {
 
               <div className="flex flex-col gap-1 mt-1">
                 <div className="flex items-center justify-between text-xs tabular-nums">
-                  <span className="text-light-on-surface-variant">Output Hari Ini</span>
+                  <span className="text-light-on-surface-variant">Today’s Output</span>
                   <span className="font-semibold text-light-on-surface">
                     {formatIndonesianNumber(pic.todayOutputPrs)} / {formatIndonesianNumber(pic.dailyTargetPrs)} ({pct}%)
                   </span>
@@ -715,7 +716,7 @@ export function PenugasanPicView() {
                 }}
                 className="mt-2 w-full py-2 rounded border border-light-outline-variant hover:bg-light-surface-container-low font-label text-label-sm text-brand-teal transition-colors"
               >
-                Buka Mode PIC · {pic.name.split(' ')[0]}
+                Buka PIC Mode · {pic.name.split(' ')[0]}
               </button>
             </article>
           );
@@ -724,14 +725,14 @@ export function PenugasanPicView() {
       )}
 
       <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
-        <h2 className="font-headline text-headline-md text-light-on-surface">Penugasan Order Aktif</h2>
+        <h2 className="font-headline text-headline-md text-light-on-surface">Active Order Assignment</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
                 <th className="py-2 pr-3 font-medium">PO Number</th>
                 <th className="py-2 px-3 font-medium">Buyer &amp; Label</th>
-                <th className="py-2 px-3 font-medium">Grup</th>
+                <th className="py-2 px-3 font-medium">Group</th>
                 <th className="py-2 px-3 text-right font-medium">Qty</th>
                 <th className="py-2 pl-3 font-medium">PIC</th>
               </tr>
@@ -756,7 +757,7 @@ export function PenugasanPicView() {
                   <tr key={ord.id}>
                     <td className="py-2.5 pr-3 font-label text-label-lg tabular-nums">{ord.poNumber}</td>
                     <td className="py-2.5 px-3">
-                      {formatBuyerDisplay(ord)} — {ord.labelType}
+                      {formatBuyerDisplay(ord)} — {displayLabelType(ord.labelType)}
                     </td>
                     <td className="py-2.5 px-3 font-label text-label-sm">{ord.printerGroup}</td>
                     <td className="py-2.5 px-3 text-right tabular-nums">{formatIndonesianNumber(ord.qtyPrs)}</td>
@@ -797,7 +798,7 @@ export function PenugasanPicView() {
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Sebelumnya
+                Previous
               </button>
               <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
                 {safePage} / {totalPages}
@@ -808,7 +809,7 @@ export function PenugasanPicView() {
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Berikutnya
+                Next
               </button>
             </div>
           </div>
@@ -848,14 +849,14 @@ export function SpecialLabelView() {
 
       <section className="grid grid-cols-2 gap-3">
         <article className="pgd-summary-card p-3.5 sm:p-5">
-          <p className="font-label text-label-sm text-status-warning">Menunggu persetujuan (CS = N)</p>
+          <p className="font-label text-label-sm text-status-warning">Pending Approval (CS = N)</p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums mt-1">
             {formatIndonesianNumber(pending.length)} baris order
           </p>
           <p className="text-sm text-light-on-surface-variant">{formatIndonesianNumber(remaining)} prs sisa cetak</p>
         </article>
         <article className="pgd-summary-card p-3.5 sm:p-5">
-          <p className="font-label text-label-sm text-status-safe">Disetujui (CS = Y)</p>
+          <p className="font-label text-label-sm text-status-safe">Approved (CS = Y)</p>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums mt-1">
             {formatIndonesianNumber(approvedCount)} baris order
           </p>
@@ -887,11 +888,11 @@ export function SpecialLabelView() {
             <thead className="bg-light-surface-container-low">
               <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
                 <th className="px-3 py-2.5 font-medium">PO / SO</th>
-                <th className="py-2.5 px-3 font-medium">Buyer &amp; Detail Label</th>
+                <th className="py-2.5 px-3 font-medium">Buyer &amp; Label Detail</th>
                 <th className="py-2.5 px-3 text-right font-medium">Qty (prs)</th>
                 <th className="py-2.5 px-3 font-medium">Sisa {priorityBasisLabel}</th>
                 <th className="py-2.5 px-3 font-medium">Status CS</th>
-                <th className="py-2.5 pl-3 text-right font-medium">Aksi</th>
+                <th className="py-2.5 pl-3 text-right font-medium">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
@@ -912,7 +913,7 @@ export function SpecialLabelView() {
                   </td>
                   <td className="py-3 px-3">
                     <div className="font-semibold text-light-on-surface">{formatBuyerDisplay(ord)}</div>
-                    <div className="text-light-on-surface-variant">{ord.labelType}</div>
+                    <div className="text-light-on-surface-variant">{displayLabelType(ord.labelType)}</div>
                     {ord.notes && (
                       <details className="mt-1 max-w-[32ch] text-xs text-light-on-surface-variant">
                         <summary className="cursor-pointer text-brand-teal">Lihat catatan</summary>
@@ -937,14 +938,14 @@ export function SpecialLabelView() {
                           onClick={() => escalateOrResolveCs(ord.id, 'escalate')}
                           className="px-3 py-1.5 rounded bg-status-warning text-on-status-warning font-label text-label-sm hover:opacity-90"
                         >
-                          Eskalasi CS
+                          Escalate CS
                         </button>
                         <button
                           type="button"
                           onClick={() => escalateOrResolveCs(ord.id, 'approve')}
                           className="px-3 py-1.5 rounded bg-brand-teal text-on-brand-teal font-label text-label-sm hover:opacity-90"
                         >
-                          Setujui
+                          Approve
                         </button>
                       </div>
                     ) : (
@@ -970,7 +971,7 @@ export function SpecialLabelView() {
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Sebelumnya
+                Previous
               </button>
               <span className="px-2 tabular-nums font-label text-label-sm text-light-on-surface">
                 {safePage} / {totalPages}
@@ -981,7 +982,7 @@ export function SpecialLabelView() {
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="px-2.5 py-1 rounded border border-light-outline-variant bg-light-surface hover:bg-light-surface-container-low disabled:opacity-40 font-label text-label-sm text-light-on-surface"
               >
-                Berikutnya
+                Next
               </button>
             </div>
           </div>

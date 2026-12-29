@@ -33,11 +33,11 @@ export function OrderLabelInlineSummary({
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11.5px] font-body">
       {notReady.length === 0 ? (
         <span className="text-status-safe font-medium tabular-nums">
-          Semua label siap ({printedCount}/{activeNeeded.length})
+          All labels ready ({printedCount}/{activeNeeded.length})
         </span>
       ) : (
         <>
-          <span className="text-light-on-surface-variant">Belum print:</span>
+          <span className="text-light-on-surface-variant">Pending Print:</span>
           {notReady.map((item, idx) => {
             const isHighlighted =
               highlightCategory !== 'Semua' && item.category === highlightCategory;
@@ -65,7 +65,7 @@ export function OrderLabelInlineSummary({
           })}
           {printedCount > 0 && (
             <span className="text-light-on-surface-variant tabular-nums">
-              ({printedCount}/{activeNeeded.length} siap)
+              ({printedCount}/{activeNeeded.length} ready)
             </span>
           )}
         </>
@@ -84,11 +84,11 @@ interface OrderLabelBreakdownPanelProps {
 
 function renderStatusText(item: LabelBreakdownItem) {
   const rawLabelMap: Record<string, string> = {
-    not_ordered: 'Belum Dipesan',
-    wait_cs_data: 'Menunggu Data CS',
-    check_mm: 'Periksa MM',
-    mixed: 'Dicetak Sebagian',
-    unknown: 'Perlu Pemeriksaan',
+    not_ordered: 'Not Ordered',
+    wait_cs_data: 'Pending CS Data',
+    check_mm: 'Check MM',
+    mixed: 'Partially Printed',
+    unknown: 'Need Review',
   };
   switch (item.status) {
     case 'Not ready': {
@@ -114,7 +114,7 @@ function renderStatusText(item: LabelBreakdownItem) {
       );
     case 'NO NEED':
     default:
-      return <span className="text-light-on-surface-variant">Tidak perlu</span>;
+      return <span className="text-light-on-surface-variant">Not Required</span>;
   }
 }
 
@@ -195,7 +195,7 @@ export function OrderLabelBreakdownPanel({
           )}
         </div>
         <div className="font-mono-num text-[11px] tabular-nums">
-          Belum print:{' '}
+          Pending Print:{' '}
           <strong className={notReadyItems.length > 0 ? 'text-status-critical' : 'text-status-safe'}>
             {notReadyItems.length} item ({formatIndonesianNumber(totalNotReadyLabelQty)} pcs)
           </strong>
@@ -207,13 +207,13 @@ export function OrderLabelBreakdownPanel({
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-[11px] font-semibold">
-              <th className="py-1.5 pr-3">Kategori</th>
+              <th className="py-1.5 pr-3">Category</th>
               <th className="py-1.5 px-3">Item Code</th>
-              <th className="py-1.5 px-3">Grup Printer</th>
-              <th className="py-1.5 px-3">PIC Penanggung Jawab</th>
+              <th className="py-1.5 px-3">Printer Group</th>
+              <th className="py-1.5 px-3">Assigned PIC</th>
               <th className="py-1.5 px-3 text-right">Qty (pcs)</th>
-              <th className="py-1.5 px-3">Status &amp; Tanggal Cetak</th>
-              <th className="py-1.5 pl-3 text-right">Aksi</th>
+              <th className="py-1.5 px-3">Status &amp; Print Date</th>
+              <th className="py-1.5 pl-3 text-right">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-light-outline-variant/50 font-body text-[12px]">
@@ -296,7 +296,7 @@ export function OrderLabelBreakdownPanel({
                         }
                         className="px-2.5 py-1 rounded bg-brand-teal text-on-brand-teal font-label text-[11px] font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity"
                       >
-                        Selesai Print
+                        Mark as Printed
                       </button>
                     ) : (
                       <span className="text-light-outline">—</span>

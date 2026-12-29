@@ -77,9 +77,9 @@ function AppShell({ accountControls }: { accountControls?: ReactNode }) {
           <Sidebar />
           <div className="min-w-0 flex-1">
             <header className="flex min-h-14 flex-wrap items-center justify-between gap-3 border-b border-light-outline-variant bg-white px-4 py-2.5 sm:px-7">
-              <PriorityBasisToggle compact label="Acuan tenggat" />
+              <PriorityBasisToggle compact label="Priority Date" />
               {usesSupabase && <span className="text-xs text-light-on-surface-variant" role="status">
-                {syncStatus === 'realtime' ? 'Realtime aktif' : syncStatus === 'polling' ? 'Sinkronisasi berkala' : syncStatus === 'offline' ? 'Sinkronisasi terputus' : 'Menghubungkan…'}
+                {syncStatus === 'realtime' ? 'Realtime Active' : syncStatus === 'polling' ? 'Sinkronisasi berkala' : syncStatus === 'offline' ? 'Sync Offline' : 'Menghubungkan…'}
               </span>}
               {accountControls}
             </header>

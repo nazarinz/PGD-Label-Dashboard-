@@ -1,3 +1,4 @@
+import { displayOrderStatus, displayLabelType } from '../../utils/displayLabels';
 import React, { useState } from 'react';
 import { useControlSystem } from '../../context/ControlSystemContext';
 import { formatIndonesianNumber } from '../../data/initialData';
@@ -44,7 +45,7 @@ export function RadarRisikoView() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div
             role="group"
-            aria-label="Filter grup printer"
+            aria-label="Filter printer group"
             className="inline-flex flex-wrap rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low shrink-0"
           >
             {(['Semua', 'ADTP', 'Snap 700', 'Snap 500', 'RFID'] as const).map((grp) => (
@@ -82,13 +83,13 @@ export function RadarRisikoView() {
             onClick={() => setActiveSection('mendesak')}
             className="mt-auto self-start font-label text-label-lg text-brand-teal hover:underline"
           >
-            Buka Daftar Mendesak
+            Lihat Urgent Orders
           </button>
         </article>
 
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
           <span className="font-label text-label-sm text-status-warning">
-            Pending Approval CS
+            Pending CS Approval
           </span>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
             {csBlockedOrders.length} order tertahan
@@ -107,7 +108,7 @@ export function RadarRisikoView() {
 
         <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
           <span className="font-label text-label-sm text-status-warning">
-            Stok Material &lt; 3 Hari
+            Material Stock &lt; 3 Hari
           </span>
           <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
             {lowMaterials.length} material kritis
@@ -120,7 +121,7 @@ export function RadarRisikoView() {
             onClick={() => setActiveSection('stok-material')}
             className="mt-auto self-start font-label text-label-lg text-brand-teal hover:underline"
           >
-            Periksa Stok Material
+            Periksa Material Stock
           </button>
         </article>
       </section>
@@ -130,7 +131,7 @@ export function RadarRisikoView() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="font-headline text-headline-md text-light-on-surface">
-              Sisa Belum Print per Grup Printer
+              Print Backlog by Group
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
               Risiko muncul jika perkiraan selesai melewati 7 hari kerja sebelum PODD.
@@ -141,7 +142,7 @@ export function RadarRisikoView() {
             onClick={() => setActiveSection('jadwal-target')}
             className="px-3 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-sm hover:opacity-90 transition-opacity whitespace-nowrap self-start"
           >
-            Alihkan Beban
+            Reallocate
           </button>
         </div>
 
@@ -149,11 +150,11 @@ export function RadarRisikoView() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
-                <th className="py-2.5 pr-4 font-medium">Grup Printer</th>
-                <th className="py-2.5 px-4 font-medium">Mesin Aktif</th>
-                <th className="py-2.5 px-4 text-right font-medium">Kapasitas / Hari</th>
-                <th className="py-2.5 px-4 text-right font-medium">Belum Print (prs)</th>
-                <th className="py-2.5 px-4 text-right font-medium">Estimasi Clearance</th>
+                <th className="py-2.5 pr-4 font-medium">Printer Group</th>
+                <th className="py-2.5 px-4 font-medium">Active Machines</th>
+                <th className="py-2.5 px-4 text-right font-medium">Daily Capacity</th>
+                <th className="py-2.5 px-4 text-right font-medium">Pending Print (prs)</th>
+                <th className="py-2.5 px-4 text-right font-medium">Est. Clearance</th>
                 <th className="py-2.5 pl-4 font-medium">Status</th>
               </tr>
             </thead>
@@ -161,7 +162,7 @@ export function RadarRisikoView() {
               {printerGroups.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-light-on-surface-variant">
-                    Belum ada data grup printer. Silakan unggah data pada menu Update Data terlebih dahulu.
+                    Belum ada data printer group. Silakan unggah data pada menu Update Data terlebih dahulu.
                   </td>
                 </tr>
               ) : (
@@ -217,7 +218,7 @@ export function RadarRisikoView() {
               <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
                 <th className="py-2.5 pr-4 font-medium">PO / SO</th>
                 <th className="py-2.5 px-4 font-medium">Buyer &amp; Label</th>
-                <th className="py-2.5 px-4 font-medium">Grup</th>
+                <th className="py-2.5 px-4 font-medium">Group</th>
                 <th className="py-2.5 px-4 text-right font-medium">Qty (prs)</th>
                 <th className="py-2.5 px-4 font-medium">Sisa Waktu {priorityBasisLabel}</th>
                 <th className="py-2.5 pl-4 font-medium">Status</th>
@@ -241,7 +242,7 @@ export function RadarRisikoView() {
                     </td>
                     <td className="py-3 px-4">
                       <div className="font-semibold text-light-on-surface">{formatBuyerDisplay(ord)}</div>
-                      <div className="text-light-on-surface-variant">{ord.labelType}</div>
+                      <div className="text-light-on-surface-variant">{displayLabelType(ord.labelType)}</div>
                     </td>
                     <td className="py-3 px-4 font-label text-label-sm">{ord.printerGroup}</td>
                     <td className="py-3 px-4 text-right tabular-nums font-semibold">
@@ -262,7 +263,7 @@ export function RadarRisikoView() {
                       </div>
                     </td>
                     <td className="py-3 pl-4 font-label text-label-sm text-light-on-surface">
-                      {ord.status === 'Antre' ? 'Belum Print' : ord.status}
+                      {displayOrderStatus(ord.status)}
                     </td>
                   </tr>
                 ))

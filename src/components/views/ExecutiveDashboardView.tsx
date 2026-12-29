@@ -144,21 +144,21 @@ export function ExecutiveDashboardView() {
   const latestOutput = dailyOutputs.at(-1);
   const latestAchievement = latestOutput?.targetPrs ? Math.round(latestOutput.outputPrs / latestOutput.targetPrs * 100) : null;
   const metrics: { label: string; value: string; detail: string; icon: NavIconName }[] = [
-    { label: 'Order aktif', value: formatIndonesianNumber(adjustments.activeTrackingRows || orders.length),
+    { label: 'Active Orders', value: formatIndonesianNumber(adjustments.activeTrackingRows || orders.length),
       detail: adjustments.trackingDateLabel !== '-' ? `Tracking ${adjustments.trackingDateLabel}` : 'Tracking PO / SO', icon: 'assignment' },
-    { label: `Aman terhadap ${priorityBasisLabel}`, value: orders.length ? `${effectiveOnTimePct}%` : '—',
-      detail: `${formatIndonesianNumber(urgentItemCount)} order mendesak`, icon: 'event_available' },
-    { label: 'Sisa cetak', value: formatIndonesianNumber(totalBacklogPrs),
-      detail: `Pasang · ${printerGroups.length} grup printer`, icon: 'print' },
-    { label: 'Output terakhir', value: latestOutput ? formatIndonesianNumber(latestOutput.outputPrs) : '—',
-      detail: latestOutput ? [latestAchievement !== null && `${latestAchievement}% dari target`, latestOutput.dateLabel, latestOutput.isPartial && 'Berjalan'].filter(Boolean).join(' · ') : 'Belum ada laporan', icon: 'monitoring' },
+    { label: `On-time ${priorityBasisLabel}`, value: orders.length ? `${effectiveOnTimePct}%` : '—',
+      detail: `${formatIndonesianNumber(urgentItemCount)} urgent orders`, icon: 'event_available' },
+    { label: 'Print Backlog', value: formatIndonesianNumber(totalBacklogPrs),
+      detail: `prs · ${printerGroups.length} printer group`, icon: 'print' },
+    { label: 'Latest Output', value: latestOutput ? formatIndonesianNumber(latestOutput.outputPrs) : '—',
+      detail: latestOutput ? [latestAchievement !== null && `${latestAchievement}% dari target`, latestOutput.dateLabel, latestOutput.isPartial && 'In Progress'].filter(Boolean).join(' · ') : 'Belum ada laporan', icon: 'monitoring' },
   ];
   const priorities: { section: NavSectionId; title: string; detail: string; icon: NavIconName; count: number; unit: string; color: string }[] = [
-    { section: 'mendesak', title: 'Order mendesak', detail: `${formatIndonesianNumber(urgentTotalPrs)} pasang sisa cetak`,
+    { section: 'mendesak', title: 'Urgent Orders', detail: `${formatIndonesianNumber(urgentTotalPrs)} prs pending print`,
       icon: 'schedule', count: urgentItemCount, unit: 'order', color: 'bg-status-critical-container text-on-status-critical-container' },
-    { section: 'special-label', title: 'Menunggu persetujuan CS', detail: `Tenggat ${priorityBasisLabel} dalam 7 hari kerja atau lewat`,
+    { section: 'special-label', title: 'Pending CS Approval', detail: `Deadline ${priorityBasisLabel} dalam 7 hari kerja atau sudah lewat`,
       icon: 'pending_actions', count: csBlockedCount, unit: 'order', color: 'bg-status-warning-container text-on-status-warning-container' },
-    { section: 'stok-material', title: 'Stok material kritis', detail: 'Persediaan kurang dari 3 hari',
+    { section: 'stok-material', title: 'Critical Material Stock', detail: 'Stok kurang dari 3 hari kerja',
       icon: 'inventory_2', count: materialRiskCount, unit: 'material', color: 'bg-status-warning-container text-on-status-warning-container' },
   ];
 
@@ -168,13 +168,13 @@ export function ExecutiveDashboardView() {
         <div>
           <p className="mb-1.5 text-sm font-medium text-light-on-surface-variant">{TODAY_LABEL}{!todayCalendarStatus.isWorkday && ` · ${todayCalendarStatus.reason}`}</p>
           <h1 className="font-headline text-[clamp(1.8rem,4vw,2.6rem)] font-extrabold leading-tight tracking-[-0.045em]">
-            Ringkasan produksi
+            Production Dashboard
           </h1>
         </div>
         {canImport && (
           <button type="button" onClick={() => setActiveSection('data-update')}
             className="inline-flex w-fit shrink-0 items-center gap-2 rounded-lg bg-brand-teal px-4 py-2.5 text-sm font-bold text-on-brand-teal hover:bg-[#075e56]">
-            <NavIcon name="upload" /> Unggah laporan
+            <NavIcon name="upload" /> Upload Report
           </button>
         )}
       </header>
@@ -187,7 +187,7 @@ export function ExecutiveDashboardView() {
         </div>
       )}
 
-      <section aria-label="Indikator produksi" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <section aria-label="Production KPIs" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         {metrics.map(({ label, value, detail, icon }) => (
           <article key={label} className="pgd-summary-card flex flex-col gap-2 p-3.5 sm:p-5">
             <div className="flex items-center gap-2 text-light-on-surface-variant">
@@ -202,10 +202,10 @@ export function ExecutiveDashboardView() {
 
       <section className="pgd-summary-card" aria-labelledby="priority-heading">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-light-outline-variant px-4 py-3.5 sm:px-5">
-          <h2 id="priority-heading" className="font-headline text-lg font-extrabold">Perlu ditindaklanjuti</h2>
+          <h2 id="priority-heading" className="font-headline text-lg font-extrabold">Priority Follow-up</h2>
           <button type="button" onClick={() => setActiveSection('radar-risiko')}
             className="inline-flex items-center gap-1 text-xs font-bold text-brand-teal hover:underline sm:text-sm">
-            Lihat semua risiko <NavIcon name="arrow_forward" />
+            Lihat risiko <NavIcon name="arrow_forward" />
           </button>
         </header>
         <div className="grid md:grid-cols-3">
@@ -225,13 +225,13 @@ export function ExecutiveDashboardView() {
       </section>
 
       {/* 3. Hierarki Ketiga: 2 Grafik Utama */}
-      <section aria-label="Grafik Beban dan Output" className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
+      <section aria-label="Backlog and Output Charts" className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
         {/* Grafik 1: Beban Antrean vs Kapasitas */}
         <article className="pgd-summary-card flex h-full flex-col justify-between gap-4 p-4 sm:p-5">
           <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Antrean per grup printer
+                Print Backlog by Group
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
                 PO disorot jika perkiraan selesai cetak melewati 7 hari kerja sebelum PODD.
@@ -354,7 +354,7 @@ export function ExecutiveDashboardView() {
           <header className="flex items-start justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Output harian dan target
+                Daily Output vs Target
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
                 Target harian: {formatIndonesianNumber(DAILY_CAPACITY_TARGET_PRS)} prs (garis putus-putus)
@@ -458,16 +458,16 @@ export function ExecutiveDashboardView() {
 
       {/* 4. Breakdown Sisa Label Belum Di-Print (Not Ready) */}
       <section
-        aria-label="Breakdown Label Belum Print"
+        aria-label="Pending Label Breakdown"
         className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md"
       >
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm">
           <div>
             <h2 className="font-headline text-headline-md text-light-on-surface">
-              Rincian label belum dicetak
+              Pending Label Breakdown
             </h2>
             <p className="font-body text-body-sm text-light-on-surface-variant">
-              Komponen label berstatus <strong className="text-status-critical">Not ready</strong> pada{' '}
+              Label berstatus <strong className="text-status-critical">Not Ready</strong> pada{' '}
               <span className="tabular-nums font-semibold text-light-on-surface">{uniquePoWithNotReady} PO aktif</span>{' '}
               (total{' '}
               <span className="tabular-nums font-semibold text-light-on-surface">
@@ -546,7 +546,7 @@ export function ExecutiveDashboardView() {
                     </strong>
                   </>
                 ) : (
-                  <span>Seluruh item telah dicetak</span>
+                  <span>All labels printed</span>
                 )}
               </div>
             </button>
@@ -558,7 +558,7 @@ export function ExecutiveDashboardView() {
           <div className="pt-gutter-sm flex flex-col gap-gutter-sm">
             <div className="flex items-center justify-between">
               <h3 className="font-label text-label-lg text-light-on-surface">
-                Rekap per Item Code (Not Ready)
+                Pending Item Code Summary
               </h3>
               <span className="font-mono-num text-[11px] text-light-on-surface-variant tabular-nums">
                 {itemCodeSummary.length} item code
@@ -569,12 +569,12 @@ export function ExecutiveDashboardView() {
                 <thead>
                   <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
                     <th className="py-2 pr-3">Item Code</th>
-                    <th className="py-2 px-3">Kategori</th>
-                    <th className="py-2 px-3">Grup Printer</th>
-                    <th className="py-2 px-3">PIC Seharusnya</th>
+                    <th className="py-2 px-3">Category</th>
+                    <th className="py-2 px-3">Printer Group</th>
+                    <th className="py-2 px-3">Eligible PIC</th>
                     <th className="py-2 px-3 text-right">Jumlah PO</th>
                     <th className="py-2 px-3 text-right">Sisa Qty (pcs)</th>
-                    <th className="py-2 pl-3 text-right">Aksi</th>
+                    <th className="py-2 pl-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">

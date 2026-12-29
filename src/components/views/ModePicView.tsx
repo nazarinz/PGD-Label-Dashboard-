@@ -1,3 +1,4 @@
+import { displayLabelType, displayLabelStatus } from '../../utils/displayLabels';
 import React, { useState } from 'react';
 import { useControlSystem } from '../../context/ControlSystemContext';
 import { formatIndonesianNumber, TODAY_LABEL } from '../../data/initialData';
@@ -43,7 +44,7 @@ export function ModePicView() {
       <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
         <header className="bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
           <div>
-            <h1 className="font-headline text-headline-md text-light-on-surface">Mode PIC · Lantai Produksi</h1>
+            <h1 className="font-headline text-headline-md text-light-on-surface">PIC Mode · Production Floor</h1>
             <p className="font-body text-body-sm text-light-on-surface-variant">{TODAY_LABEL}</p>
           </div>
           <button
@@ -65,7 +66,7 @@ export function ModePicView() {
               onClick={() => setActiveSection('data-update')}
               className="mt-1 px-4 py-2.5 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90"
             >
-              Unggah Data Sekarang
+              Upload Data
             </button>
           </div>
         </main>
@@ -133,10 +134,10 @@ export function ModePicView() {
 
   return (
     <div className="min-h-screen bg-light-surface text-light-on-surface flex flex-col">
-      {/* Top Operator Tablet Bar */}
+      {/* Top PIC Tablet Bar */}
       <header className="bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg py-gutter-md flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
         <div>
-          <h1 className="font-headline text-headline-md text-light-on-surface">Mode PIC · Lantai Produksi</h1>
+          <h1 className="font-headline text-headline-md text-light-on-surface">PIC Mode · Production Floor</h1>
           <p className="font-body text-body-sm text-light-on-surface-variant">
             {TODAY_LABEL} · {activePic.machineCode} · {activePic.shift}
           </p>
@@ -145,7 +146,7 @@ export function ModePicView() {
         <div className="flex flex-wrap items-center gap-gutter-sm">
           <PriorityBasisToggle compact />
           <label className="flex items-center gap-2">
-            <span className="font-label text-label-sm text-light-on-surface-variant">Operator:</span>
+            <span className="font-label text-label-sm text-light-on-surface-variant">PIC:</span>
             <select
               value={activePic.id}
               onChange={(e) => setSelectedPicId(e.target.value)}
@@ -174,7 +175,7 @@ export function ModePicView() {
         <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-md">
           <div className="flex flex-col gap-1">
             <span className="font-label text-label-sm text-light-on-surface-variant">
-              Target Shift {activePic.name}
+              Shift Target {activePic.name}
             </span>
             <p className="font-kpi text-kpi-lg text-light-on-surface tabular-nums">
               {formatIndonesianNumber(activePic.todayOutputPrs)}{' '}
@@ -188,13 +189,13 @@ export function ModePicView() {
               <div className="h-full bg-brand-teal transition-all" style={{ width: `${Math.min(100, shiftPct)}%` }} />
             </div>
             <p className="font-body text-body-sm text-light-on-surface-variant mt-1 text-right tabular-nums">
-              {picOrders.length} batch aktif menunggu eksekusi
+              {picOrders.length} batch pending
             </p>
             {shiftPct > 100 && <p className="mt-1 text-xs text-right text-status-safe font-semibold">
-              Melampaui target: +{formatIndonesianNumber(activePic.todayOutputPrs - activePic.dailyTargetPrs)} prs
+              Above Target: +{formatIndonesianNumber(activePic.todayOutputPrs - activePic.dailyTargetPrs)} prs
             </p>}
             {usesSupabase && <p className="text-xs text-right text-light-on-surface-variant mt-1" role="status">
-              {syncStatus === 'realtime' ? 'Realtime aktif' : syncStatus === 'polling' ? 'Sinkronisasi otomatis (berkala)' : syncStatus === 'offline' ? 'Sinkronisasi terputus' : 'Menghubungkan sinkronisasi…'}
+              {syncStatus === 'realtime' ? 'Realtime Active' : syncStatus === 'polling' ? 'Auto Sync (periodik)' : syncStatus === 'offline' ? 'Sync Offline' : 'Connecting…'}
             </p>}
           </div>
         </section>
@@ -203,11 +204,11 @@ export function ModePicView() {
           <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-3" aria-label="Bulk Submit dan Additional Print">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-headline text-headline-md">Submit hasil print hari ini</h2>
+                <h2 className="font-headline text-headline-md">Daily Print Submission</h2>
                 <p className="text-sm text-light-on-surface-variant">Centang order yang seluruh label sisanya sudah selesai dicetak, atau cari PO/SO tambahan.</p>
               </div>
               <button type="button" disabled={submitting || !batch.length} onClick={() => { setBatch([]); setConfirmBatch(false); }}
-                className="px-3 py-2 rounded border border-light-outline-variant text-sm disabled:opacity-40">Kosongkan pilihan</button>
+                className="px-3 py-2 rounded border border-light-outline-variant text-sm disabled:opacity-40">Clear Selection</button>
             </div>
             <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-2">
               <label className="flex-1 min-w-[180px] flex flex-col gap-1 text-sm font-semibold">
@@ -229,7 +230,7 @@ export function ModePicView() {
             {batch.length > 0 && <div className="border border-light-outline-variant rounded divide-y divide-light-outline-variant max-h-60 overflow-y-auto">
               {batch.map(item => <div key={item.id} className="flex items-center gap-2 px-3 py-2 text-sm">
                 <div className="flex-1 min-w-0"><span className="font-semibold">PO {item.poNumber} · SO {item.soNumber}</span>
-                  <span className="block text-xs text-light-on-surface-variant">{item.additional ? 'Additional Print' : 'Penugasan'}{item.articleNo ? ' · ' + item.articleNo : ''}</span>
+                  <span className="block text-xs text-light-on-surface-variant">{item.additional ? 'Additional Print' : 'Assigned Order'}{item.articleNo ? ' · ' + item.articleNo : ''}</span>
                 </div>
                 <span className="font-semibold tabular-nums">{formatIndonesianNumber(item.remaining)} prs</span>
                 <button type="button" disabled={submitting} onClick={() => toggleBatch(item)} className="px-2 py-1 text-status-critical" aria-label={'Hapus PO ' + item.poNumber}>Hapus</button>
@@ -253,14 +254,14 @@ export function ModePicView() {
         )}
 
         {/* Prioritized Job Queue Cards (Large Touch Targets & PIC Typography) */}
-        <section aria-label="Daftar Belum Print Operator" className="flex flex-col gap-gutter-md">
+        <section aria-label="Pending Print List" className="flex flex-col gap-gutter-md">
           {picOrders.length === 0 ? (
             <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-8 text-center">
               <p className="font-headline text-headline-md text-light-on-surface">
                 Seluruh order untuk {activePic.name} telah selesai.
               </p>
               <p className="font-body text-body-sm text-light-on-surface-variant mt-1">
-                Pilih operator lain di atas atau kembali ke dashboard untuk menugaskan batch baru.
+                Pilih PIC lain atau kembali ke Dashboard untuk assign batch baru.
               </p>
             </div>
           ) : (
@@ -307,11 +308,11 @@ export function ModePicView() {
                           {ord.priorityDate ? ` (${ord.priorityDate})` : ''}
                         </span>
                         {ord.csReady === 'N' && (
-                          <span className="text-status-warning"> · Pending CS = Y</span>
+                          <span className="text-status-warning"> · Pending CS (CS = N)</span>
                         )}
                       </p>
                       <h2 className="font-pic text-pic-item text-light-on-surface">
-                        {formatBuyerDisplay(ord)} — {ord.modelName ?? ord.labelType}
+                        {formatBuyerDisplay(ord)} — {ord.modelName ?? displayLabelType(ord.labelType)}
                       </h2>
                       <p className="font-body text-body-md text-light-on-surface-variant tabular-nums">
                         PO {ord.poNumber} · SO {ord.soNumber} · Style {ord.styleCode}
@@ -325,14 +326,14 @@ export function ModePicView() {
                       {batchItem && <label className="text-sm font-semibold flex items-center justify-end gap-2">
                         <input type="checkbox" checked={batch.some(item => item.id === batchItem.id)}
                           disabled={submitting} onChange={() => toggleBatch(batchItem)} />
-                        Pilih Bulk Submit
+                        Pilih untuk Bulk Submit
                       </label>}
-                      <p className="font-label text-label-sm text-light-on-surface-variant">Sisa Target</p>
+                      <p className="font-label text-label-sm text-light-on-surface-variant">Remaining Qty</p>
                       <p className="font-pic text-pic-qty text-brand-teal tabular-nums">
                         {formatIndonesianNumber(remaining)} prs
                       </p>
                       <p className="font-body text-body-sm text-light-on-surface-variant tabular-nums">
-                        Tercetak {pct}% ({formatIndonesianNumber(ord.printedPrs)} / {formatIndonesianNumber(ord.qtyPrs)})
+                        Printed {pct}% ({formatIndonesianNumber(ord.printedPrs)} / {formatIndonesianNumber(ord.qtyPrs)})
                       </p>
                     </div>
                   </div>
@@ -384,8 +385,8 @@ export function ModePicView() {
                                 <span className="ml-2 text-xs text-light-on-surface-variant tabular-nums">
                                   {comp.printerGroup} · PIC: {ownerLabel} ·{' '}
                                   {comp.status === 'Not ready'
-                                    ? `${formatIndonesianNumber(comp.qtyPrs)} pcs · Not ready`
-                                    : `${comp.status}${comp.printDate ? ` (${comp.printDate})` : ''}`}
+                                    ? `${formatIndonesianNumber(comp.qtyPrs)} pcs · Not Ready`
+                                    : `${displayLabelStatus(comp.status)}${comp.printDate ? ` (${comp.printDate})` : ''}`}
                                 </span>
                               </div>
                               {comp.status === 'Not ready' ? (
@@ -398,7 +399,7 @@ export function ModePicView() {
                                     }
                                     className="px-3 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-sm min-h-[40px] shrink-0 hover:opacity-90 disabled:opacity-40"
                                   >
-                                    Selesai Print
+                                    Mark as Printed
                                   </button>
                                 ) : (
                                   <span
@@ -412,7 +413,7 @@ export function ModePicView() {
                                 )
                               ) : (
                                 <span className="font-label text-label-sm text-status-safe shrink-0">
-                                  Siap
+                                  Ready
                                 </span>
                               )}
                             </div>
@@ -474,7 +475,7 @@ export function ModePicView() {
                         onClick={() => setBlockerOrderId(blockerOrderId === ord.id ? null : ord.id)}
                         className="px-4 py-2.5 rounded border border-status-warning text-status-warning hover:bg-status-warning-container font-label text-label-lg min-h-[44px]"
                       >
-                        Lapor Hambatan
+                        Report Issue
                       </button>
                       <button
                         type="button"
@@ -499,7 +500,7 @@ export function ModePicView() {
                       className="border-t border-light-outline-variant pt-3 flex flex-col sm:flex-row gap-gutter-sm items-end"
                     >
                       <label className="flex flex-col gap-1">
-                        <span className="font-label text-label-sm text-status-warning">Jenis Kendala</span>
+                        <span className="font-label text-label-sm text-status-warning">Issue Type</span>
                         <select
                           value={blockerType}
                           onChange={(e) =>
@@ -512,7 +513,7 @@ export function ModePicView() {
                         </select>
                       </label>
                       <label className="flex-1 flex flex-col gap-1 w-full">
-                        <span className="font-label text-label-sm text-status-warning">Keterangan</span>
+                        <span className="font-label text-label-sm text-status-warning">Remarks</span>
                         <input
                           type="text"
                           required
@@ -526,7 +527,7 @@ export function ModePicView() {
                         type="submit"
                         className="px-4 py-2 rounded bg-status-warning text-on-status-warning font-label text-label-sm min-h-[40px]"
                       >
-                        Kirim Laporan
+                        Submit Issue
                       </button>
                     </form>
                   )}

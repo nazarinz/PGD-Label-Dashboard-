@@ -1564,7 +1564,7 @@ function parseDailyMatrixSheet(
   };
 }
 
-// Summary uses one daily total per printer/operator, not separate print transactions.
+// Summary uses one daily total per printer/PIC, not separate print transactions.
 // Repeated blocks with different totals are never summed. Correct the date only
 // when an independent dated monthly matrix uniquely verifies each block.
 function reconcileSummaryDates(
@@ -2020,7 +2020,7 @@ export function parsePrinterMaterialBuffer(
       const row = prRows[i] ?? [];
       const printer = cleanCellText(row[colPrinter]);
       if (!printer) continue;
-      const pic = cleanCellText(row[colPic]) || `Operator ${i}`;
+      const pic = cleanCellText(row[colPic]) || `PIC ${i}`;
       const grp = inferPrinterGroup(printer);
       const rawCap = parseNumber(row[colCap]) || (grp === 'Snap 500' ? 55000 : 40000);
       const unitText = cleanCellText(row[colUnit]).toLowerCase();

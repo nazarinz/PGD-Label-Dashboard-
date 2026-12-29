@@ -64,7 +64,7 @@ export function DatabaseAccess({ children }: {
       });
       if (error) throw error;
     } catch {
-      setAuthError('Gagal masuk. Jika kata sandi dashboard belum pernah dibuat, pilih Atur ulang kata sandi.');
+      setAuthError('Gagal masuk. Jika kata sandi dashboard belum pernah dibuat, pilih Reset Password.');
     } finally {
       setBusy(false);
     }
@@ -136,7 +136,7 @@ export function DatabaseAccess({ children }: {
       const { error } = await dashboardDatabase.auth.updateUser({ password });
       if (error) throw error;
       form.reset();
-      setPasswordStatus('Kata sandi disimpan.');
+      setPasswordStatus('Password disimpan.');
     } catch {
       setPasswordStatus('Gagal menyimpan kata sandi. Coba kata sandi yang lebih kuat.');
     } finally {
@@ -150,17 +150,17 @@ export function DatabaseAccess({ children }: {
           {authError && <span role="alert">{authError}</span>}
           <span className="inline-flex items-center gap-1.5 font-semibold"><NavIcon name="account_circle" />{roleNames[access.database.role]}</span>
           <details className="relative" key={String(isRecoverySession)} open={isRecoverySession || undefined}>
-            <summary className="cursor-pointer font-semibold text-brand-teal">Atur kata sandi</summary>
+            <summary className="cursor-pointer font-semibold text-brand-teal">Set Password</summary>
             <form onSubmit={updatePassword} className="fixed inset-x-4 top-28 z-30 mt-3 grid sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:w-72 gap-2 rounded-lg border border-light-outline-variant bg-white p-4 shadow-lg">
               <label className="flex flex-col gap-1">
-                Kata sandi baru
+                New Password
                 <input name="newPassword" type="password" autoComplete="new-password" minLength={8} required className="rounded border border-light-outline-variant p-2" />
               </label>
               <button type="submit" disabled={savingPassword} className="rounded bg-brand-teal p-2 text-on-brand-teal">Simpan</button>
               {passwordStatus && <span role="status">{passwordStatus}</span>}
             </form>
           </details>
-          <button type="button" className="font-semibold text-brand-teal" onClick={signOut}>Keluar</button>
+          <button type="button" className="font-semibold text-brand-teal" onClick={signOut}>Logout</button>
         </div>
     );
     return children(access.database, accountControls);
@@ -185,7 +185,7 @@ export function DatabaseAccess({ children }: {
                 <button type="button" className="text-brand-teal" onClick={() => setAttempt(attempt + 1)}>Coba lagi</button>
               </>
             ) : <p role="status">Memuat data dashboard…</p>}
-            <button type="button" className="text-brand-teal" onClick={signOut}>Keluar</button>
+            <button type="button" className="text-brand-teal" onClick={signOut}>Logout</button>
           </>
         ) : (
           <form onSubmit={isRequestingReset ? requestPasswordReset : signIn} className="flex flex-col gap-3">
@@ -195,28 +195,28 @@ export function DatabaseAccess({ children }: {
             </label>
             {!isRequestingReset && (
               <label className="flex flex-col gap-1">
-                Kata sandi
+                Password
                 <input name="password" type="password" autoComplete="current-password" required className="rounded border border-light-outline-variant p-2" />
               </label>
             )}
             <button type="submit" disabled={busy} className="rounded bg-brand-teal p-2 font-semibold text-on-brand-teal">
               {isRequestingReset
-                ? busy ? 'Sedang mengirim…' : 'Kirim tautan pemulihan'
-                : busy ? 'Sedang masuk…' : 'Masuk'}
+                ? busy ? 'Sedang mengirim…' : 'Send Reset Link'
+                : busy ? 'Logging in…' : 'Login'}
             </button>
             {!isRequestingReset && (
               <button type="button" onClick={sendEmailLink} disabled={busy || !email.trim()}
                 className="rounded border border-light-outline-variant px-3 py-2 text-brand-teal disabled:opacity-50">
-                Masuk lewat email
+                Login via Email
               </button>
             )}
-            {emailLinkSent && <p role="status">Cek email untuk membuka tautan masuk.</p>}
+            {emailLinkSent && <p role="status">Cek email untuk membuka link login.</p>}
 
             <button type="button" disabled={busy} onClick={() => showResetForm(!isRequestingReset)} className="self-start text-brand-teal">
-              {isRequestingReset ? 'Kembali ke login' : 'Atur ulang kata sandi'}
+              {isRequestingReset ? 'Back to Login' : 'Reset Password'}
             </button>
             {resetRequested && (
-              <p role="status">Jika email terdaftar, tautan pemulihan akan dikirim. Periksa juga folder Spam.</p>
+              <p role="status">Jika email terdaftar, link reset password akan dikirim. Periksa juga folder Spam.</p>
             )}
           </form>
         )}

@@ -29,7 +29,7 @@ export function PriorityBasisToggle({
       )}
       <div
         role="group"
-        aria-label="Acuan tanggal prioritas PODD atau LPD"
+        aria-label="Priority Date: PODD or LPD"
         className={`inline-flex rounded border border-light-outline-variant p-0.5 bg-light-surface-container-low shrink-0 ${
           fullWidth ? 'flex-1 grid grid-cols-2' : ''
         }`}

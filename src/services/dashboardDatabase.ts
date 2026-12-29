@@ -11,7 +11,7 @@ export const dashboardDatabase = url && key ? createClient(url, key) : null;
 export type DatabaseRole = 'super_user' | 'manager' | 'supervisor' | 'pic' | 'editor' | 'viewer';
 export const roleNames: Record<DatabaseRole, string> = {
   super_user: 'Super User', manager: 'Manager', supervisor: 'Supervisor',
-  pic: 'PIC', editor: 'Editor', viewer: 'Akses lihat',
+  pic: 'PIC', editor: 'Editor', viewer: 'View Only',
 };
 export const canImportForRole = (role: DatabaseRole) => ['super_user', 'manager', 'editor'].includes(role);
 

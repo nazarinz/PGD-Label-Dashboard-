@@ -1,3 +1,4 @@
+import { displayOrderStatus } from '../utils/displayLabels';
 import React, { useEffect, useState } from 'react';
 import { useControlSystem } from '../context/ControlSystemContext';
 import { dashboardRpc } from '../services/dashboardDatabase';
@@ -15,12 +16,12 @@ import type { MaterialStock } from '../types';
 
 const titles: Record<string, string> = {
   tracking: 'Tracking',
-  daily: 'Output harian',
-  weekly: 'Stok mingguan',
+  daily: 'Daily Output',
+  weekly: 'Weekly Stock',
   bundle: 'ETL',
-  restore: 'Pemulihan',
-  baseline: 'Cadangan awal',
-  before: 'Sebelum impor',
+  restore: 'Restore',
+  baseline: 'Initial Backup',
+  before: 'Before Import',
 };
 const button =
   'border border-light-outline-variant rounded px-3 py-1.5 text-xs font-semibold hover:bg-light-surface-container-low disabled:opacity-50';
@@ -98,7 +99,7 @@ export function ImportHistory() {
     const left = lines(old),
       right = lines(now);
     return {
-      headers: ['Kode / grup', 'Nama', 'Satuan', 'Sebelumnya', 'Stok', 'Selisih'],
+      headers: ['Code / Group', 'Name', 'Unit', 'Previous', 'Stock', 'Variance'],
       rows: [...new Set([...right.keys(), ...left.keys()])].map((k) => {
         const a = left.get(k),
           b = right.get(k);
@@ -119,13 +120,13 @@ export function ImportHistory() {
     const data = stock
       ? await stocks(v)
       : {
-          headers: ['PO', 'SO', 'Artikel', 'Status lama', 'Status baru', 'Cetak (prs)', 'CS'],
+          headers: ['PO', 'SO', 'Article', 'Previous Status', 'New Status', 'Printed (prs)', 'CS'],
           rows: (await dashboardRpc<Delta[]>('pgd_order_changes', { p_revision: v.revision })).map((d) => [
             d.po,
             d.so,
             d.article,
-            d.old_status ?? 'Baru',
-            d.new_status ?? 'Missing',
+            d.old_status ? displayOrderStatus(d.old_status) : 'New',
+            d.new_status ? displayOrderStatus(d.new_status) : 'Missing',
             (d.old_qty ?? '—') + ' → ' + (d.new_qty ?? '—'),
             (d.old_cs ?? '—') + ' → ' + (d.new_cs ?? '—'),
           ]),
@@ -138,7 +139,7 @@ export function ImportHistory() {
   if (!canImport) return null;
   return (
     <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-3 text-light-on-surface">
-      <h2 className="font-headline text-headline-md">Status laporan</h2>
+      <h2 className="font-headline text-headline-md">Report Status</h2>
       <div className="grid sm:grid-cols-3 gap-3">
         {['tracking', 'daily', 'weekly'].map((k) => {
           const last = uploadHistory.find((u) => uploadKind(u) === k);
@@ -150,7 +151,7 @@ export function ImportHistory() {
               <div className="flex justify-between gap-2">
                 <strong>{titles[k]}</strong>
                 <span className={fresh ? 'text-status-safe' : 'text-status-warning'}>
-                  {!date ? 'Belum tersedia' : fresh ? 'Terkini' : 'Perlu diperbarui'}
+                  {!date ? 'Belum tersedia' : fresh ? 'Up to Date' : 'Update Needed'}
                 </span>
               </div>
               <div className="mt-2">
@@ -170,7 +171,7 @@ export function ImportHistory() {
           }}
         >
           <summary className="cursor-pointer text-sm font-semibold">
-            Riwayat versi, stok dan pemulihan · R{revision}
+            Version History, Stock & Restore · R{revision}
           </summary>
           <p className="text-xs my-2">
             Stok dihitung sejak Senin. Jika ada koreksi dalam minggu yang sama, gunakan versi terakhir.
@@ -204,7 +205,7 @@ export function ImportHistory() {
               )}
               {['baseline', 'weekly', 'bundle', 'restore'].includes(v.kind) && (
                 <button className={button} disabled={busy} onClick={() => run(() => show(v, true))}>
-                  Lihat stok
+                  View Stock
                 </button>
               )}
               {databaseRole === 'super_user' && v.revision < revision && (
@@ -237,7 +238,7 @@ export function ImportHistory() {
             <p role="alert">
               {error}{' '}
               <button className={button} onClick={() => run(() => list(null))}>
-                Muat ulang versi
+                Refresh Versions
               </button>
             </p>
           )}
@@ -247,7 +248,7 @@ export function ImportHistory() {
               disabled={busy}
               onClick={() => run(() => list(versions.at(-1)!.revision))}
             >
-              Versi sebelumnya
+              Previous Version
             </button>
           )}
           {details && (

@@ -44,7 +44,7 @@ export function WorkCalendarPanel({ compact = false }: WorkCalendarPanelProps) {
 
   return (
     <section
-      aria-label="Pengaturan Hari Kerja dan Tanggal Merah"
+      aria-label="Work Calendar Settings"
       className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md"
     >
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-gutter-sm border-b border-light-outline-variant pb-3">
@@ -69,12 +69,12 @@ export function WorkCalendarPanel({ compact = false }: WorkCalendarPanelProps) {
             onClick={resetHolidaysToNational}
             className="font-label text-label-sm text-brand-teal hover:underline whitespace-nowrap"
           >
-            Pulihkan Kalender Nasional RI
+            Reset Kalender Nasional
           </button>
         </div>
       </div>
 
-      {/* Form Tambah Tanggal Merah / Cuti Bersama */}
+      {/* Form Add Holiday / Cuti Bersama */}
       <form
         onSubmit={handleAddHoliday}
         className="grid grid-cols-1 sm:grid-cols-12 gap-gutter-sm items-end"
@@ -94,7 +94,7 @@ export function WorkCalendarPanel({ compact = false }: WorkCalendarPanelProps) {
 
         <label className="sm:col-span-6 flex flex-col gap-1">
           <span className="font-label text-label-sm text-light-on-surface-variant">
-            Keterangan Tanggal Merah / Cuti Bersama
+            Keterangan Libur
           </span>
           <input
             type="text"
@@ -111,7 +111,7 @@ export function WorkCalendarPanel({ compact = false }: WorkCalendarPanelProps) {
             disabled={!newDate}
             className="w-full px-4 py-2 rounded bg-brand-teal text-on-brand-teal font-label text-label-lg hover:opacity-90 disabled:opacity-40 transition-opacity whitespace-nowrap"
           >
-            Tambah Tanggal Merah
+            Add Holiday
           </button>
         </div>
       </form>
@@ -125,7 +125,7 @@ export function WorkCalendarPanel({ compact = false }: WorkCalendarPanelProps) {
         >
           {(
             [
-              { id: 'mendatang', label: 'Bulan Ini & Mendatang' },
+              { id: 'mendatang', label: 'This Month & Upcoming' },
               { id: '2026', label: '2026' },
               { id: '2027', label: '2027' },
               { id: '2025', label: '2025' },
@@ -157,10 +157,10 @@ export function WorkCalendarPanel({ compact = false }: WorkCalendarPanelProps) {
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-light-outline-variant text-light-on-surface-variant font-label text-label-sm">
-              <th className="py-2 pr-3 font-medium">Tanggal</th>
-              <th className="py-2 px-3 font-medium">Hari</th>
-              <th className="py-2 px-3 font-medium">Keterangan</th>
-              <th className="py-2 pl-3 text-right font-medium">Aksi</th>
+              <th className="py-2 pr-3 font-medium">Date</th>
+              <th className="py-2 px-3 font-medium">Day</th>
+              <th className="py-2 px-3 font-medium">Remarks</th>
+              <th className="py-2 pl-3 text-right font-medium">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-light-outline-variant font-body text-body-sm">
