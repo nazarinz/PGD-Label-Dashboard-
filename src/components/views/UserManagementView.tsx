@@ -70,12 +70,13 @@ export function UserManagementView() {
     setStatus('');
     setBusy(true);
     try {
-      await dashboardRpc(kind === 'revoke' ? 'pgd_revoke_dashboard_access' : 'pgd_delete_dashboard_invitation', { p_email: address });
+      await dashboardRpc(kind === 'revoke' ? 'pgd_revoke_dashboard_access' : 'pgd_delete_dashboard_user', { p_email: address });
       setMembers(previous => kind === 'delete'
         ? previous.filter(member => member.email !== address)
         : previous.map(member => member.email === address ? { ...member, status: 'revoked' } : member));
+      if (kind === 'delete') setEmail(previous => previous.trim().toLowerCase() === address.toLowerCase() ? '' : previous);
       setPendingAction(null);
-      setStatus(kind === 'delete' ? `Akses ${address} dihapus dari daftar.` : `Akses untuk ${address} dinonaktifkan.`);
+      setStatus(kind === 'delete' ? `Pengguna ${address} dan akun loginnya dihapus.` : `Akses untuk ${address} dinonaktifkan.`);
       try { setMembers(await dashboardRpc<Member[]>('pgd_list_dashboard_users')); }
       catch { setError('Perubahan tersimpan, tetapi daftar belum dapat dimuat ulang. Silakan buka ulang menu ini.'); }
     } catch (err) {
@@ -154,9 +155,9 @@ export function UserManagementView() {
                         {member.status !== 'revoked' && <button type="button" disabled={busy}
                           className="rounded border border-light-outline-variant px-2 py-1 text-status-critical hover:bg-light-surface-container-low disabled:opacity-50"
                           onClick={() => openAction(member.email, 'revoke')}>Nonaktifkan</button>}
-                        {(member.status === 'expired' || member.status === 'revoked') && <button type="button" disabled={busy}
+                        <button type="button" disabled={busy}
                           className="rounded border border-light-outline-variant px-2 py-1 text-status-critical hover:bg-light-surface-container-low disabled:opacity-50"
-                          onClick={() => openAction(member.email, 'delete')}>Hapus</button>}
+                          onClick={() => openAction(member.email, 'delete')}>Hapus</button>
 
                       </div>
                     )}
@@ -173,12 +174,12 @@ export function UserManagementView() {
           <section role="dialog" aria-modal="true" aria-labelledby="user-action-heading"
             className="w-full max-w-md rounded-md border border-light-outline-variant bg-light-surface-container-lowest p-5 shadow-xl">
             <h2 id="user-action-heading" className="font-headline text-headline-md">
-              {pendingAction.kind === 'delete' ? 'Hapus akses pengguna?' : 'Nonaktifkan akses pengguna?'}
+              {pendingAction.kind === 'delete' ? 'Hapus pengguna permanen?' : 'Nonaktifkan akses pengguna?'}
             </h2>
             <p className="mt-2 break-all font-semibold">{pendingAction.email}</p>
             <p className="mt-2 text-sm text-light-on-surface-variant">
               {pendingAction.kind === 'delete'
-                ? 'Akses kedaluwarsa atau dinonaktifkan akan dihapus dari daftar. Akun login, riwayat audit, dan data produksi tetap tersimpan.'
+                ? 'Pengguna dan akun login Supabase akan dihapus permanen, tanpa harus dinonaktifkan dahulu. Riwayat audit dan data produksi tetap tersimpan. Untuk memberi akses lagi, buat undangan baru.'
                 : 'Pengguna tidak dapat mengakses dashboard sampai akses diberikan kembali. Data produksi tetap aman.'}
             </p>
             {error && <p role="alert" className="mt-3 text-sm text-status-critical">{error}</p>}
@@ -187,7 +188,7 @@ export function UserManagementView() {
                 className="rounded border border-light-outline-variant px-4 py-2 disabled:opacity-50">Batal</button>
               <button type="button" disabled={busy} onClick={() => void executeAction()}
                 className="rounded bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
-                {busy ? 'Memproses…' : pendingAction.kind === 'delete' ? 'Konfirmasi hapus' : 'Konfirmasi nonaktifkan'}
+                {busy ? 'Memproses…' : pendingAction.kind === 'delete' ? 'Hapus permanen' : 'Konfirmasi nonaktifkan'}
               </button>
             </div>
           </section>
