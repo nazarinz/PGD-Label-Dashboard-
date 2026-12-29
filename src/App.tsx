@@ -25,7 +25,7 @@ import { GoogleSheetsSyncModal } from './components/GoogleSheetsSyncModal';
 import { ControlSystemProvider, useControlSystem } from './context/ControlSystemContext';
 
 function AppShell({ accountControls }: { accountControls?: ReactNode }) {
-  const { activeSection, toast, dismissToast } = useControlSystem();
+  const { activeSection, toast, dismissToast, usesSupabase, syncStatus } = useControlSystem();
 
   const renderView = () => {
     switch (activeSection) {
@@ -78,6 +78,9 @@ function AppShell({ accountControls }: { accountControls?: ReactNode }) {
           <div className="min-w-0 flex-1">
             <header className="flex min-h-14 flex-wrap items-center justify-between gap-3 border-b border-light-outline-variant bg-white px-4 py-2.5 sm:px-7">
               <PriorityBasisToggle compact label="Acuan tenggat" />
+              {usesSupabase && <span className="text-xs text-light-on-surface-variant" role="status">
+                {syncStatus === 'realtime' ? 'Realtime aktif' : syncStatus === 'polling' ? 'Sinkronisasi berkala' : syncStatus === 'offline' ? 'Sinkronisasi terputus' : 'Menghubungkan…'}
+              </span>}
               {accountControls}
             </header>
             <main id="pgd-main" className="mx-auto flex w-full max-w-[1510px] min-w-0 flex-col gap-section px-4 py-6 sm:px-7 sm:py-8">

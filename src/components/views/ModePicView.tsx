@@ -3,6 +3,7 @@ import { useControlSystem } from '../../context/ControlSystemContext';
 import { formatIndonesianNumber, TODAY_LABEL } from '../../data/initialData';
 import { formatBuyerDisplay } from '../../utils/buyerFormat';
 import { PriorityBasisToggle } from '../PriorityBasisToggle';
+import { achievementPct, assignedBatchItem, PRINT_BATCH_LIMIT, type PrintBatchItem } from '../../utils/printBatch';
 
 export function ModePicView() {
   const {
@@ -16,12 +17,24 @@ export function ModePicView() {
     markOrderCompleted,
     markLabelComponentPrinted,
     flagOrderHambatan,
+    databaseRole, usesSupabase, syncStatus, searchAdditionalPrint, submitPrintBatch,
+
   } = useControlSystem();
 
   const [customInputs, setCustomInputs] = useState<Record<string, string>>({});
   const [blockerOrderId, setBlockerOrderId] = useState<string | null>(null);
   const [blockerType, setBlockerType] = useState<'Hambatan Material' | 'Hambatan CS'>('Hambatan Material');
   const [blockerNote, setBlockerNote] = useState<string>('');
+  const [batch, setBatch] = useState<PrintBatchItem[]>([]);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<PrintBatchItem[]>([]);
+  const [searched, setSearched] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmBatch, setConfirmBatch] = useState(false);
+  const [batchError, setBatchError] = useState('');
+  const [batchNotice, setBatchNotice] = useState('');
+
 
   const activePic = pics.find((p) => p.id === selectedPicId) ?? pics[0];
 
@@ -73,10 +86,42 @@ export function ModePicView() {
     })
     .sort((a, b) => a.daysDelta - b.daysDelta);
 
-  const shiftPct = Math.min(
-    100,
-    Math.round((activePic.todayOutputPrs / Math.max(1, activePic.dailyTargetPrs)) * 100)
-  );
+  const shiftPct = achievementPct(activePic.todayOutputPrs, activePic.dailyTargetPrs);
+  const canBatch = usesSupabase && databaseRole === 'pic';
+  const batchTotal = batch.reduce((total, item) => total + item.remaining, 0);
+  const staleAssigned = batch.some(item => !item.additional &&
+    !picOrders.some(order => order.id === item.id &&
+      assignedBatchItem(order, activePic.id, activePic.primaryGroup)?.remaining === item.remaining));
+  const toggleBatch = (item: PrintBatchItem) => {
+    if (submitting) return;
+    setConfirmBatch(false);
+    setBatchError('');
+    setBatchNotice('');
+    if (batch.some(row => row.id === item.id)) {
+      setBatch(previous => previous.filter(row => row.id !== item.id));
+    } else if (batch.length < PRINT_BATCH_LIMIT) {
+      setBatch(previous => [...previous, item]);
+    } else setBatchError('Maksimal 50 order dalam satu submit.');
+  };
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSearching(true); setBatchError(''); setSearched(false); setResults([]);
+    try { setResults(await searchAdditionalPrint(query.trim())); setSearched(true); }
+    catch (error) { setBatchError(error instanceof Error ? error.message : 'Pencarian gagal.'); }
+    finally { setSearching(false); }
+  };
+  const handleBatchSubmit = async () => {
+    if (!batch.length || submitting || staleAssigned || syncStatus === 'offline') return;
+    if (!confirmBatch) { setConfirmBatch(true); return; }
+    setSubmitting(true); setBatchError(''); setBatchNotice('');
+    try {
+      const result = await submitPrintBatch(batch);
+      setBatchNotice(`${result.completed} order · ${formatIndonesianNumber(result.outputPrs)} prs tersimpan ke Supabase.`);
+      setBatch([]); setResults([]); setSearched(false); setQuery('');
+    } catch (error) {
+      setBatchError(error instanceof Error ? error.message : 'Submit belum terkonfirmasi. Periksa data sebelum mengulangi.');
+    } finally { setSubmitting(false); setConfirmBatch(false); }
+  };
 
   const handleReportBlocker = (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,13 +185,72 @@ export function ModePicView() {
           </div>
           <div className="w-full sm:w-72">
             <div className="h-3 rounded-xs bg-light-surface-container-low overflow-hidden">
-              <div className="h-full bg-brand-teal transition-all" style={{ width: `${shiftPct}%` }} />
+              <div className="h-full bg-brand-teal transition-all" style={{ width: `${Math.min(100, shiftPct)}%` }} />
             </div>
             <p className="font-body text-body-sm text-light-on-surface-variant mt-1 text-right tabular-nums">
               {picOrders.length} batch aktif menunggu eksekusi
             </p>
+            {shiftPct > 100 && <p className="mt-1 text-xs text-right text-status-safe font-semibold">
+              Melampaui target: +{formatIndonesianNumber(activePic.todayOutputPrs - activePic.dailyTargetPrs)} prs
+            </p>}
+            {usesSupabase && <p className="text-xs text-right text-light-on-surface-variant mt-1" role="status">
+              {syncStatus === 'realtime' ? 'Realtime aktif' : syncStatus === 'polling' ? 'Sinkronisasi otomatis (berkala)' : syncStatus === 'offline' ? 'Sinkronisasi terputus' : 'Menghubungkan sinkronisasi…'}
+            </p>}
           </div>
         </section>
+
+        {canBatch && (
+          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-3" aria-label="Bulk Submit dan Additional Print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-headline text-headline-md">Submit hasil print hari ini</h2>
+                <p className="text-sm text-light-on-surface-variant">Centang order yang seluruh label sisanya sudah selesai dicetak, atau cari PO/SO tambahan.</p>
+              </div>
+              <button type="button" disabled={submitting || !batch.length} onClick={() => { setBatch([]); setConfirmBatch(false); }}
+                className="px-3 py-2 rounded border border-light-outline-variant text-sm disabled:opacity-40">Kosongkan pilihan</button>
+            </div>
+            <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-2">
+              <label className="flex-1 min-w-[180px] flex flex-col gap-1 text-sm font-semibold">
+                Additional Print
+                <input value={query} onChange={e => { setQuery(e.target.value); setResults([]); setSearched(false); }} disabled={searching || submitting}
+                  placeholder="Nomor PO atau SO lengkap" className="rounded border border-light-outline-variant bg-light-surface px-3 py-2 min-h-[44px]" required minLength={3} maxLength={100} />
+              </label>
+              <button type="submit" disabled={searching || submitting || query.trim().length < 3}
+                className="px-4 py-2 min-h-[44px] rounded border border-brand-teal text-brand-teal font-semibold disabled:opacity-40">{searching ? 'Mencari…' : 'Cari PO/SO'}</button>
+            </form>
+            {searched && !results.length && <p className="text-sm text-light-on-surface-variant">Tidak ditemukan order tambahan yang memenuhi syarat (grup sendiri, belum ditugaskan, CS siap, seluruh label sisa dapat dicetak).</p>}
+            {results.length > 0 && <div className="divide-y divide-light-outline-variant max-h-60 overflow-y-auto border border-light-outline-variant rounded">
+              {results.map(item => <label key={item.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                <input type="checkbox" checked={batch.some(b => b.id === item.id)} disabled={submitting} onChange={() => toggleBatch(item)} />
+                <span className="flex-1">PO {item.poNumber} · SO {item.soNumber}{item.articleNo ? ' · ' + item.articleNo : ''}</span>
+                <span className="tabular-nums font-semibold">{formatIndonesianNumber(item.remaining)} prs</span>
+              </label>)}
+            </div>}
+            {batch.length > 0 && <div className="border border-light-outline-variant rounded divide-y divide-light-outline-variant max-h-60 overflow-y-auto">
+              {batch.map(item => <div key={item.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                <div className="flex-1 min-w-0"><span className="font-semibold">PO {item.poNumber} · SO {item.soNumber}</span>
+                  <span className="block text-xs text-light-on-surface-variant">{item.additional ? 'Additional Print' : 'Penugasan'}{item.articleNo ? ' · ' + item.articleNo : ''}</span>
+                </div>
+                <span className="font-semibold tabular-nums">{formatIndonesianNumber(item.remaining)} prs</span>
+                <button type="button" disabled={submitting} onClick={() => toggleBatch(item)} className="px-2 py-1 text-status-critical" aria-label={'Hapus PO ' + item.poNumber}>Hapus</button>
+              </div>)}
+            </div>}
+            {staleAssigned && <p role="alert" className="text-sm text-status-warning">Pilihan berubah sejak sinkronisasi. Hapus order yang berubah lalu pilih kembali.</p>}
+            {batchError && <p role="alert" className="text-sm text-status-warning">{batchError}</p>}
+            {batchNotice && <p role="status" className="text-sm text-status-safe">{batchNotice}</p>}
+            {confirmBatch && <p className="text-sm font-semibold text-status-warning">Pastikan seluruh sisa label untuk order yang dipilih benar-benar sudah dicetak. Konfirmasi akan menyimpan seluruh pilihan sekaligus.</p>}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-light-outline-variant pt-3">
+              <span className="font-semibold tabular-nums text-sm">{batch.length}/50 order · {formatIndonesianNumber(batchTotal)} prs</span>
+              <div className="flex gap-2">
+                {confirmBatch && <button type="button" disabled={submitting} onClick={() => setConfirmBatch(false)} className="px-3 py-2 rounded border border-light-outline-variant">Batal</button>}
+                <button type="button" disabled={!batch.length || submitting || staleAssigned || syncStatus === 'offline'} onClick={() => void handleBatchSubmit()}
+                  className="px-4 py-2.5 rounded min-h-[44px] bg-brand-teal text-on-brand-teal font-label text-label-lg disabled:opacity-40">
+                  {submitting ? 'Menyimpan…' : confirmBatch ? 'Konfirmasi submit' : 'Bulk Submit'}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Prioritized Job Queue Cards (Large Touch Targets & PIC Typography) */}
         <section aria-label="Daftar Belum Print Operator" className="flex flex-col gap-gutter-md">
@@ -164,6 +268,7 @@ export function ModePicView() {
               const remaining = Math.max(0, ord.qtyPrs - ord.printedPrs);
               const pct = Math.round((ord.printedPrs / ord.qtyPrs) * 100);
               const customVal = customInputs[ord.id] ?? '';
+              const batchItem = canBatch ? assignedBatchItem(ord, activePic.id, activePic.primaryGroup) : null;
               const activeBreakdown = (ord.labelBreakdown ?? []).filter((b) => b.status !== 'NO NEED');
               const notReadyCount = activeBreakdown.filter((b) => b.status === 'Not ready').length;
               const ownNotReadyComps = activeBreakdown.filter(
@@ -216,7 +321,12 @@ export function ModePicView() {
                       </p>
                     </div>
 
-                    <div className="sm:text-right shrink-0">
+                    <div className="sm:text-right shrink-0 flex flex-col gap-1">
+                      {batchItem && <label className="text-sm font-semibold flex items-center justify-end gap-2">
+                        <input type="checkbox" checked={batch.some(item => item.id === batchItem.id)}
+                          disabled={submitting} onChange={() => toggleBatch(batchItem)} />
+                        Pilih Bulk Submit
+                      </label>}
                       <p className="font-label text-label-sm text-light-on-surface-variant">Sisa Target</p>
                       <p className="font-pic text-pic-qty text-brand-teal tabular-nums">
                         {formatIndonesianNumber(remaining)} prs
@@ -282,7 +392,7 @@ export function ModePicView() {
                                 canPrintComp ? (
                                   <button
                                     type="button"
-                                    disabled={ord.csReady === 'N'}
+                                    disabled={submitting || ord.csReady === 'N'}
                                     onClick={() =>
                                       markLabelComponentPrinted(ord.id, comp.category, activePic.id)
                                     }
@@ -317,7 +427,7 @@ export function ModePicView() {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        disabled={ord.csReady === 'N' || !canOperateOrder}
+                        disabled={submitting || ord.csReady === 'N' || !canOperateOrder}
                         onClick={() => logOrderProgress(ord.id, Math.min(5000, remaining), activePic.id)}
                         className="px-4 py-2.5 rounded border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-lg text-light-on-surface min-h-[44px] disabled:opacity-40"
                       >
@@ -325,7 +435,7 @@ export function ModePicView() {
                       </button>
                       <button
                         type="button"
-                        disabled={ord.csReady === 'N' || !canOperateOrder}
+                        disabled={submitting || ord.csReady === 'N' || !canOperateOrder}
                         onClick={() => logOrderProgress(ord.id, Math.min(10000, remaining), activePic.id)}
                         className="px-4 py-2.5 rounded border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container font-label text-label-lg text-light-on-surface min-h-[44px] disabled:opacity-40"
                       >
@@ -343,7 +453,7 @@ export function ModePicView() {
                         />
                         <button
                           type="button"
-                          disabled={ord.csReady === 'N' || !canOperateOrder || !Number(customVal)}
+                          disabled={submitting || ord.csReady === 'N' || !canOperateOrder || !Number(customVal)}
                           onClick={() => {
                             const val = Number(customVal);
                             if (val > 0) {
@@ -369,7 +479,7 @@ export function ModePicView() {
                       <button
                         type="button"
                         disabled={
-                          ord.csReady === 'N' ||
+                          submitting || ord.csReady === 'N' ||
                           !canOperateOrder ||
                           (ownNotReadyComps.length === 0 && notReadyCount > 0)
                         }

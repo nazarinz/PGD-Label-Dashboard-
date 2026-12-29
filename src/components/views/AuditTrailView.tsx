@@ -15,7 +15,7 @@ type AuditRecord = {
 const labels: Record<string, string> = {
   stock_requested: 'Permintaan restock', stock_received: 'Penerimaan stok',
   pic_assigned: 'Penugasan PIC', label_pic_assigned: 'Penugasan PIC label',
-  print_progress: 'Progres cetak', order_completed: 'Penyelesaian order',
+  additional_print: 'Additional Print', bulk_print: 'Bulk Submit Print', print_progress: 'Progres cetak', order_completed: 'Penyelesaian order',
   label_printed: 'Cetak label', cs_escalated: 'Eskalasi CS', cs_approved: 'Persetujuan CS',
   blocker_reported: 'Laporan kendala', tracking_import_recovered: 'Pemulihan impor Tracking',
   tracking_cs_corrected: 'Koreksi status CS', daily_output_recorded: 'Pencatatan output harian',
@@ -37,7 +37,7 @@ function formatValue(value: unknown) {
 }
 
 export function AuditTrailView() {
-  const { databaseRole } = useControlSystem();
+  const { databaseRole, revision } = useControlSystem();
   const [items, setItems] = useState<AuditRecord[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -59,7 +59,7 @@ export function AuditTrailView() {
       }
     })();
     return () => { live = false; };
-  }, [allowed]);
+  }, [allowed, revision]);
 
   if (!allowed) return null;
   return (

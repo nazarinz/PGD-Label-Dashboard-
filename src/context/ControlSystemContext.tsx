@@ -1,3 +1,4 @@
+import type { PrintBatchItem, PrintBatchResult } from '../utils/printBatch';
 import { reconcile, mergeDays, reconcilePics, matKey, wibDate, type Spare, type Summary } from '../utils/importPolicy';
 type Review = {summary:Summary; reportDay:string; reviewed:true};
 import { estimatePoddQueueRisk, excludeKnownSupplierLabels } from '../utils/printQueue';
@@ -16,7 +17,7 @@ import {
 } from '../data/initialData';
 import { User } from 'firebase/auth';
 import {
-  canImportForRole, dashboardRpc, finishTrackingUpload, loadDatabaseDashboard,
+  canImportForRole, dashboardDatabase, dashboardRpc, finishTrackingUpload, loadDatabaseDashboard,
   prepareTrackingUpload, saveDatabaseDashboard, type DatabaseDashboard,
   type DatabaseRole, type TrackingUploadAttempt,
 } from '../services/dashboardDatabase';
@@ -114,6 +115,10 @@ interface ControlSystemContextValue extends PersistedState {
   poddQueueRisk: ReadonlyMap<PrinterGroupId, number>;
   databaseRole?: DatabaseRole;
   usesSupabase: boolean;
+  syncStatus: 'connecting' | 'realtime' | 'polling' | 'offline';
+  searchAdditionalPrint: (query: string) => Promise<PrintBatchItem[]>;
+  submitPrintBatch: (items: PrintBatchItem[]) => Promise<PrintBatchResult>;
+
   // Google Sheets sync state & actions
   googleUser: User | null;
   hasSheetsAccessToken: boolean;
@@ -307,6 +312,15 @@ export function ControlSystemProvider({ children, database }: {
   );
   const databaseRevision = useRef(database?.revision ?? 0);
   const databaseWritePending = useRef(false);
+  const needsDatabaseRefresh = useRef(false);
+  const syncRequest = useRef<() => void>(() => {});
+  const localPreferenceEdits = useRef({ priority: false, holidays: false });
+  const mergeSyncedPreferences = (payload: PersistedState): PersistedState => ({
+    ...payload,
+    ...(localPreferenceEdits.current.priority ? { priorityDateBasis: stateRef.current.priorityDateBasis } : {}),
+    ...(localPreferenceEdits.current.holidays ? { holidays: stateRef.current.holidays } : {}),
+  });
+  const [syncStatus, setSyncStatus] = useState<'connecting' | 'realtime' | 'polling' | 'offline'>('connecting');
   const trackingAttempts = useRef(new Map<string, TrackingUploadAttempt>());
   const [activeSection, setActiveSection] = useState<NavSectionId>(database?.role === 'pic' ? 'mode-pic' : 'executive-dashboard');
   const [selectedPicId, setSelectedPicId] = useState<string>(() => database?.picId ?? state.pics[0]?.id ?? '');
@@ -322,6 +336,76 @@ export function ControlSystemProvider({ children, database }: {
   );
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  // Subscribe only to the small revision signal, then read the authorized snapshot.
+  // Poll as fallback and after tab focus. Never overwrite a pending local save.
+  useEffect(() => {
+    if (!database || !dashboardDatabase) return;
+    const client = dashboardDatabase;
+    let disposed = false, reading = false, realtime = false;
+    let lastDay = wibDate();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const sync = async () => {
+      if (disposed || reading || databaseWritePending.current) return;
+      reading = true;
+      try {
+        const { data: signal, error } = await client.from('pgd_dashboard_revision').select('revision').eq('id', true).single();
+        if (error || !signal) throw error ?? new Error('Sinyal sinkronisasi belum tersedia.');
+        if (disposed || databaseWritePending.current) return;
+        const currentDay = wibDate();
+        if (signal.revision > databaseRevision.current || needsDatabaseRefresh.current || currentDay !== lastDay) {
+          const latest = await loadDatabaseDashboard();
+          if (disposed || databaseWritePending.current || latest.revision < databaseRevision.current) return;
+          if (latest.role !== database.role || latest.picId !== database.picId || latest.printerGroup !== database.printerGroup) {
+            window.location.reload();
+            return;
+          }
+          if (latest.payload) {
+            databaseRevision.current = latest.revision;
+            needsDatabaseRefresh.current = false;
+            const synced = mergeSyncedPreferences(latest.payload);
+            stateRef.current = synced;
+            setState(synced);
+            lastDay = currentDay;
+          }
+        }
+        if (!disposed) setSyncStatus(realtime ? 'realtime' : 'polling');
+      } catch {
+        if (!disposed) setSyncStatus('offline');
+      } finally {
+        reading = false;
+      }
+    };
+    const request = () => {
+      if (disposed) return;
+      clearTimeout(retry);
+      retry = setTimeout(() => { void sync(); }, 300);
+    };
+    syncRequest.current = request;
+    const channel = client.channel('pgd-dashboard-revision')
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'pgd_dashboard_revision' }, request)
+      .subscribe(status => {
+        if (disposed) return;
+        realtime = status === 'SUBSCRIBED';
+        setSyncStatus(realtime ? 'realtime' : 'polling');
+        request();
+      });
+    const timer = setInterval(() => { if (!document.hidden) request(); }, 15000);
+    window.addEventListener('focus', request);
+    document.addEventListener('visibilitychange', request);
+    window.addEventListener('online', request);
+    request();
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      clearTimeout(retry);
+      window.removeEventListener('focus', request);
+      document.removeEventListener('visibilitychange', request);
+      window.removeEventListener('online', request);
+      syncRequest.current = () => {};
+      void client.removeChannel(channel);
+    };
+  }, [database]);
 
   useEffect(() => {
     if (state.pics.length > 0 && !state.pics.some((p) => p.id === selectedPicId)) {
@@ -403,6 +487,7 @@ export function ControlSystemProvider({ children, database }: {
       showToast('Format tanggal merah tidak valid. Gunakan format tanggal yang benar.', 'warning');
       return;
     }
+    localPreferenceEdits.current.holidays = true;
     setState((prev) => {
       const filtered = prev.holidays.filter((h) => h.isoDate !== cleanDate);
       const nextHolidays = [...filtered, { isoDate: cleanDate, label: cleanLabel, isCustom: true }].sort(
@@ -415,6 +500,7 @@ export function ControlSystemProvider({ children, database }: {
   };
 
   const removeHoliday = (isoDate: string) => {
+    localPreferenceEdits.current.holidays = true;
     setState((prev) => ({
       ...prev,
       holidays: prev.holidays.filter((h) => h.isoDate !== isoDate),
@@ -424,6 +510,7 @@ export function ControlSystemProvider({ children, database }: {
   };
 
   const resetHolidaysToNational = () => {
+    localPreferenceEdits.current.holidays = true;
     setState((prev) => ({
       ...prev,
       holidays: DEFAULT_INDONESIAN_HOLIDAYS,
@@ -434,6 +521,7 @@ export function ControlSystemProvider({ children, database }: {
 
   const setPriorityDateBasis = (basis: PriorityDateBasis) => {
     if (state.priorityDateBasis === basis) return;
+    localPreferenceEdits.current.priority = true;
     setState((prev) => ({
       ...prev,
       priorityDateBasis: basis,
@@ -824,7 +912,41 @@ export function ControlSystemProvider({ children, database }: {
       await write();
     } finally {
       databaseWritePending.current = false;
+      if (database) {
+        needsDatabaseRefresh.current = true;
+        syncRequest.current();
+      }
     }
+  };
+
+  const searchAdditionalPrint = (query: string) => {
+    if (database?.role !== 'pic') return Promise.reject(new Error('Hanya akun PIC yang dapat mencari Additional Print.'));
+    return dashboardRpc<PrintBatchItem[]>('pgd_search_additional_print', { p_query: query });
+  };
+
+  const submitPrintBatch = async (items: PrintBatchItem[]): Promise<PrintBatchResult> => {
+    if (database?.role !== 'pic') throw new Error('Hanya akun PIC yang dapat submit print.');
+    let result: PrintBatchResult | undefined;
+    await runDatabaseWrite(async () => {
+      result = await dashboardRpc<PrintBatchResult>('pgd_submit_print_batch', {
+        p_expected_revision: databaseRevision.current,
+        p_items: items.map(({ id, remaining, additional }) => ({ id, remaining, additional })),
+      });
+      databaseRevision.current = result.revision;
+      // Read the server's canonical quantities and today totals. A failed read is not a failed write.
+      try {
+        const latest = await loadDatabaseDashboard();
+        if (latest.payload && latest.revision >= databaseRevision.current) {
+          databaseRevision.current = latest.revision;
+          const synced = mergeSyncedPreferences(latest.payload);
+          stateRef.current = synced;
+          setState(synced);
+        }
+      } catch { /* background revision sync will retry */ }
+    });
+    if (!result) throw new Error('Hasil penyimpanan belum diterima. Periksa dashboard sebelum submit ulang.');
+    showToast(`${result.completed} order · ${result.outputPrs.toLocaleString('id-ID')} prs tersimpan.`, 'success');
+    return result;
   };
 
   const commitOperation = async (
@@ -851,6 +973,17 @@ export function ControlSystemProvider({ children, database }: {
           });
           stateRef.current = next;
           setState(next);
+          if (database.role === 'pic') {
+            try {
+              const latest = await loadDatabaseDashboard();
+              if (latest.payload && latest.revision >= databaseRevision.current) {
+                databaseRevision.current = latest.revision;
+                const synced = mergeSyncedPreferences(latest.payload);
+                stateRef.current = synced;
+                setState(synced);
+              }
+            } catch { /* background revision sync will retry */ }
+          }
         });
       } else {
         setState(apply);
@@ -1773,6 +1906,9 @@ export function ControlSystemProvider({ children, database }: {
     databaseRole: database?.role,
     poddQueueRisk,
     usesSupabase: Boolean(database),
+    syncStatus,
+    searchAdditionalPrint,
+    submitPrintBatch,
     showToast,
     googleUser,
     hasSheetsAccessToken,

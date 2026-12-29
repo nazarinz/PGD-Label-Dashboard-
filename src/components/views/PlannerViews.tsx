@@ -437,7 +437,7 @@ export function DeadlineLabelView() {
                         {ord.status === 'Antre' ? 'Belum Print' : ord.status}
                       </div>
                       <div className="w-24 ml-auto h-1.5 bg-light-surface-container-low rounded-xs mt-1 overflow-hidden">
-                        <div className="h-full bg-brand-teal" style={{ width: `${pct}%` }} />
+                        <div className="h-full bg-brand-teal" style={{ width: `${Math.min(100, pct)}%` }} />
                       </div>
                     </td>
                     <td className="py-3 pl-3 text-right whitespace-nowrap">
@@ -676,7 +676,7 @@ export function PenugasanPicView() {
                   (b) => b.status === 'Not ready' && b.assignedPicId === pic.id
                 ))
           );
-          const pct = Math.min(100, Math.round((pic.todayOutputPrs / pic.dailyTargetPrs) * 100));
+          const pct = pic.dailyTargetPrs > 0 ? Math.round((pic.todayOutputPrs / pic.dailyTargetPrs) * 100) : 0;
           return (
             <article
               key={pic.id}
@@ -703,7 +703,7 @@ export function PenugasanPicView() {
                   </span>
                 </div>
                 <div className="h-2 bg-light-surface-container-low rounded-xs overflow-hidden">
-                  <div className="h-full bg-brand-teal" style={{ width: `${pct}%` }} />
+                  <div className="h-full bg-brand-teal" style={{ width: `${Math.min(100, pct)}%` }} />
                 </div>
               </div>
 
