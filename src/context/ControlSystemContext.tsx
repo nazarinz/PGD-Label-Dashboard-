@@ -1,6 +1,6 @@
 import type { PrintBatchItem, PrintBatchResult } from '../utils/printBatch';
 import { reconcile, mergeDays, reconcilePics, matKey, wibDate, type Spare, type Summary } from '../utils/importPolicy';
-type Review = {summary:Summary; reportDay:string; reviewed:true};
+type Review = {summary:Summary; reportDay:string; reviewed:true; dailyPrintCoverage?: boolean};
 import { estimatePoddQueueRisk, excludeKnownSupplierLabels } from '../utils/printQueue';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -1631,7 +1631,7 @@ export function ControlSystemProvider({ children, database }: {
 
     const newEntry: UploadHistoryItem = {
       id: `upl-daily-${Date.now()}`,
-      ...review, kind:'daily',
+      ...review, kind:'daily', dailyMergeVersion:2,
       filename,
       fileSha256,
       uploadedAt: formatUploadTimestampId(now),
@@ -1641,8 +1641,6 @@ export function ControlSystemProvider({ children, database }: {
       status: 'Sukses',
     };
 
-    const mergedDays=mergeDays(state.dailyOutputs,parsed.dailyOutputs);
-    const latestDay=mergedDays.at(-1);
     const basePics = (() => {
       if (!parsed.detectedPics || parsed.detectedPics.length === 0) return state.pics;
       const byId = new Map<string, PicOperator>(state.pics.map((p) => [p.id, p]));
@@ -1657,6 +1655,8 @@ export function ControlSystemProvider({ children, database }: {
       return merged;
     })();
 
+    const mergedDays=mergeDays(state.dailyOutputs,parsed.dailyOutputs,{pics:basePics,dailyPrintCoverage:review.dailyPrintCoverage});
+    const latestDay=mergedDays.at(-1);
     const nextPics = latestDay?.byPic
       ? basePics.map((p) => {
           const outVal = latestDay.byPic?.[p.id];
@@ -1676,13 +1676,15 @@ export function ControlSystemProvider({ children, database }: {
       addedTodayOutputPrs: latestDay?.outputPrs ?? state.adjustments.addedTodayOutputPrs,
     };
 
-    await commitImport((prev) => ({
+    await commitImport((prev) => {
+      if (prev.dailyOutputs !== state.dailyOutputs) throw Error('Output berubah sejak pratinjau. Periksa ulang laporan sebelum menyimpan.');
+      return {
       ...prev,
       dailyOutputs: mergedDays,
       pics: nextPics,
       uploadHistory: [newEntry, ...prev.uploadHistory],
       adjustments: nextAdjustments,
-    }), fileSha256, 'daily');
+    }; }, fileSha256, 'daily');
 
     if (sheetConfig) {
       setHasUnsyncedSheetChanges(true);

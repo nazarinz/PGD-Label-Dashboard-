@@ -107,6 +107,7 @@ export interface DailyOutputRecord {
   outputPrs: number;
   targetPrs: number;
   isPartial?: boolean;
+  dashboardPrint?: { outputPrs: number; byPic: Record<string, number>; byGroup: Partial<Record<PrinterGroupId, number>> };
   downtimeMinutes: number;
   note: string;
   byGroup: Record<PrinterGroupId, number>;
@@ -144,6 +145,8 @@ export interface UploadHistoryItem {
   kind?: import('./utils/importPolicy').Kind;
   reportDay?: string;
   reviewed?: boolean;
+  dailyPrintCoverage?: boolean;
+  dailyMergeVersion?: 2;
   summary?: import('./utils/importPolicy').Summary;
   id: string;
   filename: string;

@@ -683,6 +683,7 @@ export function DataUpdateView() {
   const [selectedFileSha256, setSelectedFileSha256] = useState<string>();
   const [pastedText, setPastedText] = useState<string>('');
   const [parsedTracking, setParsedTracking] = useState<ParsedTrackingResult | null>(null);
+  const [dailyPrintCoverage, setDailyPrintCoverage] = useState<boolean | undefined>(undefined);
   const [parsedDaily, setParsedDaily] = useState<ParsedDailyOutputResult | null>(null);
   const [parsedPrinter, setParsedPrinter] = useState<ParsedPrinterMaterialResult | null>(null);
   const [parsedBundle, setParsedBundle] = useState<PythonDashboardBundle | null>(null);
@@ -699,6 +700,7 @@ export function DataUpdateView() {
     setSelectedFileSha256(undefined);
     setParsedTracking(null);
     setParsedDaily(null);
+    setDailyPrintCoverage(undefined);
     setParsedPrinter(null);
     setParsedBundle(null);
     setValidationIssues([]);
@@ -808,6 +810,7 @@ export function DataUpdateView() {
     }
     return null;
   },[parsedTracking,parsedBundle,parsedDaily,parsedPrinter,importBase,reportDate]);
+  const overlapsLivePrint = parsedDaily?.dailyOutputs.filter(d => importBase.dailyOutputs.some(p => p.isoDate === d.isoDate && (p.dashboardPrint?.outputPrs ?? (p.isPartial ? p.outputPrs : 0)) > 0)) ?? [];
   const corrections=React.useMemo(()=>{
     if(!parsedDaily)return [];
     const prev=new Map(importBase.dailyOutputs.map(d=>[d.isoDate,d.outputPrs]));
@@ -817,7 +820,7 @@ export function DataUpdateView() {
   const lastStock=uploadHistory.find(u=>uploadKind(u)==='weekly');
   const lastTracking=uploadHistory.find(u=>['tracking','bundle'].includes(uploadKind(u)));
   const olderTracking=!!((parsedTracking||parsedBundle)&&lastTracking&&reportDate<uploadDay(lastTracking));
-  const invalid=review && (olderTracking || !review.summary.incoming || review.duplicates.length ||
+  const invalid=review && ((overlapsLivePrint.length > 0 && dailyPrintCoverage === undefined) || olderTracking || !review.summary.incoming || review.duplicates.length ||
     validationIssues.some(i=>i.level==='error') || !review.reportDay || review.reportDay>wibDate() ||
     (parsedPrinter&&(!parsedPrinter.materials.length || (lastStock && reportDate<uploadDay(lastStock)))) ||
     (databaseRole==='editor'&&(parsedPrinter||parsedBundle)));
@@ -830,7 +833,7 @@ export function DataUpdateView() {
       (parsedDaily?'Tanggal di luar file tetap tersimpan.':parsedPrinter?'Stok aktif mengikuti laporan ini.':'Daftar order aktif mengikuti laporan lengkap ini.')+
       '\nSimpan perubahan?';
     if(summary.drop?window.prompt(promptText+'\nPerubahan lebih dari 10%. Ketik SIMPAN untuk konfirmasi.')!=='SIMPAN':!window.confirm(promptText))return;
-    const meta={summary,reportDay,reviewed:true as const};
+    const meta={summary,reportDay,reviewed:true as const, ...(parsedDaily && dailyPrintCoverage !== undefined ? {dailyPrintCoverage} : {})};
     setIsImporting(true);
     try {
       if (parsedBundle) {
@@ -1346,6 +1349,14 @@ export function DataUpdateView() {
               {Object.entries({Sebelum:review.summary.before,File:review.summary.incoming,Baru:review.summary.added,Berubah:review.summary.changed,Tetap:review.summary.same,'Tidak ada':review.summary.missing}).map(([label,n])=>
               <div key={label} className="bg-light-surface rounded p-2">{label}<strong className="block text-base">{n.toLocaleString('id-ID')}</strong></div>)}
             </div>
+            {overlapsLivePrint.length>0&&<div className="rounded border border-light-outline-variant p-2">
+              <p className="font-semibold">Laporan mencakup hasil submit dashboard? ({overlapsLivePrint.map(d=>d.isoDate).join(', ')})</p>
+              <select className="mt-1 rounded border p-1" value={dailyPrintCoverage===undefined?'':dailyPrintCoverage?'yes':'no'} onChange={e=>setDailyPrintCoverage(e.target.value===''?undefined:e.target.value==='yes')}>
+                <option value="">Pilih untuk mencegah hitung ganda</option>
+                <option value="yes">Sudah termasuk — gunakan output kumulatif laporan</option>
+                <option value="no">Belum termasuk — tambahkan hasil submit dashboard</option>
+              </select>
+            </div>}
             {parsedPrinter&&<p>{parsedPrinter.spares?.length??0} spare part terbaca. Gunakan tanggal stok aktual.</p>}
             {corrections.length>0&&<details><summary className="cursor-pointer">Koreksi output · {corrections.length} tanggal</summary>
               <div className="max-h-40 overflow-auto whitespace-pre-line">{corrections.join('\n')}</div></details>}

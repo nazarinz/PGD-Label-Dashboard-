@@ -1564,6 +1564,105 @@ function parseDailyMatrixSheet(
   };
 }
 
+// Summary uses one daily total per printer/operator, not separate print transactions.
+// Repeated blocks with different totals are never summed. Correct the date only
+// when an independent dated monthly matrix uniquely verifies each block.
+function reconcileSummaryDates(
+  workbook: XLSX.WorkBook,
+  rows: Record<string, unknown>[],
+  pics: PicOperator[],
+  referenceYear?: number,
+) {
+  type Block = { date: string; rows: Record<string, unknown>[]; output?: Record<string, unknown> };
+  const blocks: Block[] = [];
+  let block: Block | undefined;
+  const dateColumn = Object.keys(rows[0]).find(k => normalizeHeader(k) === 'date')!;
+  const remarkColumn = Object.keys(rows[0]).find(k => normalizeHeader(k) === 'remark')!;
+  const quantityCells = (row: Record<string, unknown>) => Object.entries(row).filter(([key]) =>
+    /^(.+?)\s*\(([^)]+)\)\s*$/.test(key)).map(([key, value]) => {
+      const match = key.match(/^(.+?)\s*\(([^)]+)\)\s*$/)!;
+      const raw = parseOptionalNumber(value);
+      return { key, name: match[2].trim().toLowerCase(), raw,
+        prs: raw === null ? null : Math.round(raw / (inferPrinterGroup(match[1]) === 'Snap 500' ? 2 : 1)) };
+    });
+  for (const row of rows) {
+    const date = parseExcelOrStringDate(row[dateColumn], referenceYear).iso;
+    if (!date) continue;
+    const remark = cleanCellText(row[remarkColumn]).toLowerCase();
+    if (!block || block.date !== date || (block.output && (remark === 'wh' || remark === 'output'))) {
+      block = {date, rows: []};
+      blocks.push(block);
+    }
+    block.rows.push(row);
+    if (remark === 'output') block.output = row;
+  }
+  const issues: ValidationIssue[] = [];
+  const byDate = new Map<string, Block[]>();
+  for (const b of blocks) if (b.output) byDate.set(b.date, [...(byDate.get(b.date) ?? []), b]);
+  const occupied = new Set(byDate.keys());
+  const referenceCache = new Map<string, { date: string; byName: Map<string, number>; sheet: string }[]>();
+  const references = (month: string) => {
+    if (referenceCache.has(month)) return referenceCache.get(month)!;
+    const values: { date: string; byName: Map<string, number>; sheet: string }[] = [];
+    for (const sheet of workbook.SheetNames) {
+      const ws = workbook.Sheets[sheet];
+      const header = ws && sheetContainsDailyMatrixHeaders(ws);
+      if (!header) continue;
+      try {
+        const parsed = parseDailyMatrixSheet(ws, header, pics, Number(month.slice(0,4)));
+        const names = new Map(parsed.detectedPics?.map(p => [p.id, p.name.trim().toLowerCase()]));
+        for (const d of parsed.dailyOutputs) {
+          if (!d.isoDate.startsWith(month)) continue;
+          values.push({date: d.isoDate, sheet, byName: new Map(Object.entries(d.byPic ?? {})
+            .filter(([id]) => names.has(id)).map(([id, value]) => [names.get(id)!, value]))});
+        }
+      } catch { /* A malformed matrix is not evidence for a correction. */ }
+    }
+    referenceCache.set(month, values);
+    return values;
+  };
+  for (const [date, repeated] of byDate) {
+    if (repeated.length < 2) continue;
+    const seen = new Map<string, number>();
+    let conflict = false;
+    for (const b of repeated) for (const cell of quantityCells(b.output!)) {
+      if (cell.raw === null) continue;
+      if (seen.has(cell.key) && seen.get(cell.key) !== cell.raw) conflict = true;
+      seen.set(cell.key, cell.raw);
+    }
+    if (!conflict) {
+      issues.push({level:'info', message: 'Output identik atau kolom pelengkap pada '+date+' digabung tanpa menghitung dua kali.'});
+      continue;
+    }
+    const candidates = references(date.slice(0,7)).filter(r =>
+      (r.date === date || !occupied.has(r.date)) && Math.abs(Date.parse(r.date) - Date.parse(date)) <= 7*86400000);
+    const matches = repeated.map(b => {
+      const entries = quantityCells(b.output!).filter(c => c.prs !== null);
+      const matches = candidates.filter(r => {
+        const comparable = entries.filter(c => r.byName.has(c.name));
+        return comparable.filter(c => c.prs! > 0).length >= 3 &&
+          comparable.every(c => r.byName.get(c.name) === c.prs);
+      });
+      // Multiple copies of the very same dated evidence are harmless.
+      return [...new Map(matches.map(r => [r.date,r])).values()];
+    });
+    if (matches.some(m => m.length !== 1) ||
+        new Set(matches.map(m => m[0].date)).size !== repeated.length ||
+        !matches.some(m => m[0].date === date)) {
+      throw Error('Output berbeda pada tanggal '+date+'. Tanggal blok tidak dapat diverifikasi dari sheet bulanan. Periksa tanggal sumber; sistem tidak akan menjumlahkan atau menimpa data yang ambigu.');
+    }
+    repeated.forEach((b,i) => {
+      const match = matches[i][0];
+      if (match.date === date) return;
+      b.date = match.date;
+      b.rows = b.rows.map(row => ({...row, [dateColumn]:match.date}));
+      occupied.add(match.date);
+      issues.push({level:'warning', message:'Tanggal duplikat '+date+' dikoreksi menjadi '+match.date+' berdasarkan kecocokan output PIC pada sheet '+match.sheet+'.'});
+    });
+  }
+  return {rows: blocks.flatMap(b => b.rows), issues};
+}
+
 export function parseDailyOutputWorkbook(
   workbook: XLSX.WorkBook,
   pics: PicOperator[],
@@ -1585,12 +1684,12 @@ export function parseDailyOutputWorkbook(
   }
 
   const sheet = workbook.Sheets[sheetName];
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
-  if (rows.length === 0) {
+  const sourceRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', raw: true });
+  if (sourceRows.length === 0) {
     throw new Error('Data pada sheet "Summary Output Status" kosong.');
   }
 
-  const firstKeys = Object.keys(rows[0] ?? {}).map(normalizeHeader);
+  const firstKeys = Object.keys(sourceRows[0] ?? {}).map(normalizeHeader);
   if (!firstKeys.includes('date')) {
     throw new Error('Kolom wajib "Date" tidak ditemukan pada sheet "Summary Output Status".');
   }
@@ -1598,6 +1697,7 @@ export function parseDailyOutputWorkbook(
     throw new Error('Kolom wajib "Remark" tidak ditemukan pada sheet "Summary Output Status".');
   }
 
+  const {rows, issues} = reconcileSummaryDates(workbook, sourceRows, pics, referenceYear);
   const picIdByName = new Map<string, string>();
   pics.forEach((p) => picIdByName.set(p.name.toLowerCase(), p.id));
 
@@ -1609,6 +1709,7 @@ export function parseDailyOutputWorkbook(
       grp: PrinterGroupId;
       picKey: string;
       output?: number;
+      rawOutput?: number;
       target?: number;
       downtime?: number;
       reasonLoss?: string;
@@ -1645,7 +1746,9 @@ export function parseDailyOutputWorkbook(
         const rawNum = parseOptionalNumber(cellVal);
         if (rawNum === null) continue; // Section 8: Ignore empty output cells
         // Section 7: Snap 500 output is reported in pcs -> divide by 2 to prs
-        if (entry.output !== undefined) throw Error('Duplikat output tanggal '+dateVal.iso+' untuk '+colKey);
+        if (entry.rawOutput !== undefined && entry.rawOutput !== rawNum) throw Error('Output berbeda tanggal '+dateVal.iso+' untuk '+colKey+'. Periksa laporan sumber.');
+        if (rawNum < 0) throw Error('Output negatif tanggal '+dateVal.iso+' untuk '+colKey);
+        entry.rawOutput = rawNum;
         entry.output = grp === 'Snap 500' ? Math.round(rawNum / 2) : Math.round(rawNum);
       } else if (remark === 'target') {
         const rawNum = parseOptionalNumber(cellVal);
@@ -1653,9 +1756,9 @@ export function parseDailyOutputWorkbook(
         entry.target = grp === 'Snap 500' ? Math.round(rawNum / 2) : Math.round(rawNum);
       } else if (remark === 'reason loss') {
         const txt = cleanCellText(cellVal);
-        if (txt) entry.reasonLoss = txt;
+        if (txt && !entry.reasonLoss?.split('; ').includes(txt)) entry.reasonLoss = [entry.reasonLoss,txt].filter(Boolean).join('; ');
       } else if (remark === 'reason-hour') {
-        entry.downtime = parseMinutesText(cellVal);
+        if (cleanCellText(cellVal)) entry.downtime = parseMinutesText(cellVal);
       }
     }
   }
@@ -1736,8 +1839,8 @@ export function parseDailyOutputWorkbook(
   return {
     dailyOutputs,
     latestDateLabel: dailyOutputs[dailyOutputs.length - 1].dateLabel,
-    rowCount: rows.length,
-    validationIssues: [],
+    rowCount: sourceRows.length,
+    validationIssues: issues,
   };
 }
 

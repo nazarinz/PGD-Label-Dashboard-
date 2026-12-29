@@ -3,6 +3,7 @@ import type {
   DailyOutputRecord,
   MaterialStock,
   PicOperator,
+  PrinterGroupId,
   UploadHistoryItem,
 } from '../types';
 export type Kind = 'tracking' | 'daily' | 'weekly' | 'bundle';
@@ -179,7 +180,14 @@ export function compareRows<T>(
   };
   return { summary, absent, duplicates: [...duplicates] };
 }
-export function mergeDays(old: DailyOutputRecord[], incoming: DailyOutputRecord[]) {
+export function pendingDashboardPrint(day?: DailyOutputRecord) {
+  return day?.dashboardPrint ?? (day?.isPartial ? {
+    outputPrs: day.outputPrs, byPic: day.byPic ?? {}, byGroup: day.byGroup,
+  } : undefined);
+}
+
+export function mergeDays(old: DailyOutputRecord[], incoming: DailyOutputRecord[],
+  options?: { pics: PicOperator[]; dailyPrintCoverage?: boolean }) {
   const d = new Map(old.map((day) => [day.isoDate, day]));
   const seen = new Set<string>();
   for (const row of incoming) {
@@ -195,8 +203,41 @@ export function mergeDays(old: DailyOutputRecord[], incoming: DailyOutputRecord[
       throw Error('Periksa tanggal dan jumlah output ' + k);
     seen.add(k);
     const last = d.get(k);
+    const merged = { ...row, byGroup: {...row.byGroup}, byPic: {...row.byPic} };
+    if (options && last) {
+      const live = pendingDashboardPrint(last);
+      if (live && live.outputPrs > 0 && options.dailyPrintCoverage === undefined) {
+        throw Error('Tanggal '+k+' memiliki cetak dashboard. Pilih apakah laporan sudah mencakup hasil submit tersebut.');
+      }
+      if (live && live.outputPrs > 0 && options.dailyPrintCoverage &&
+          (row.outputPrs < live.outputPrs ||
+           Object.entries(live.byPic).some(([pic,qty]) => (row.byPic?.[pic] ?? 0) < qty) ||
+           Object.entries(live.byGroup).some(([group,qty]) => (row.byGroup[group as PrinterGroupId] ?? 0) < qty))) {
+        throw Error('Output laporan '+k+' lebih kecil dari hasil submit dashboard. Periksa laporan sebelum menyatakan sudah mencakup hasil submit.');
+      }
+      // Blank report cells do not replace previous reported values with zero.
+      for (const [pic, value] of Object.entries(last.byPic ?? {})) {
+        if (Object.hasOwn(merged.byPic, pic)) continue;
+        const priorReport = value - (live?.byPic[pic] ?? 0);
+        if (priorReport <= 0) continue;
+        const group = options.pics.find(p => p.id === pic || p.name === pic)?.primaryGroup;
+        if (!group) throw Error('Profil PIC '+pic+' tidak ditemukan; koreksi laporan '+k+' dibatalkan agar output lama tidak hilang.');
+        merged.byPic[pic] = priorReport;
+        merged.byGroup[group] = (merged.byGroup[group] ?? 0) + priorReport;
+        merged.outputPrs += priorReport;
+      }
+      if (live && live.outputPrs > 0 && !options.dailyPrintCoverage) {
+        merged.outputPrs += live.outputPrs;
+        for (const [pic, qty] of Object.entries(live.byPic)) merged.byPic[pic] = (merged.byPic[pic] ?? 0) + qty;
+        for (const [grp, qty] of Object.entries(live.byGroup) as [PrinterGroupId, number][]) merged.byGroup[grp] = (merged.byGroup[grp] ?? 0) + qty;
+        merged.dashboardPrint = live;
+      } else {
+        delete merged.dashboardPrint;
+      }
+      delete merged.isPartial;
+    }
     d.set(k, {
-      ...row,
+      ...merged,
       lossReasonsByGroup: { ...last?.lossReasonsByGroup, ...row.lossReasonsByGroup },
       lossReasonsByPic: { ...last?.lossReasonsByPic, ...row.lossReasonsByPic },
     });

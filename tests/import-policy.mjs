@@ -101,12 +101,18 @@ assert.equal(days.length, 32);
 assert.equal(days[30].outputPrs, 75);
 assert.deepEqual(mergeDays(days, days), days);
 assert.throws(() => mergeDays(days, [days[1], days[1]]));
-assert.throws(() =>
-  parseDailyOutputBuffer(
-    excel({ 'Summary Output Status': [['Date', 'Remark', 'ADTP (A)'], ...all, all[1]] }),
-    [],
-  ),
-);
+const identical = parseDailyOutputBuffer(excel({'Summary Output Status': [['Date','Remark','ADTP (A)'], ...all, all[1]]}), []);
+assert.equal(identical.dailyOutputs.length,31);
+assert.equal(identical.dailyOutputs[1].outputPrs,1);
+assert.throws(() => parseDailyOutputBuffer(excel({'Summary Output Status': [['Date','Remark','ADTP (A)'], ...all, [all[1][0],'Output',88]]}), []), /tidak dapat diverifikasi/);
+const liveDay = {...parsed[1], outputPrs: 6, byGroup:{...parsed[1].byGroup,ADTP:6},byPic:{A:6},dashboardPrint:{outputPrs:5,byGroup:{ADTP:5},byPic:{A:5}}};
+const pic = {id:'A',name:'A',primaryGroup:'ADTP'};
+assert.throws(()=>mergeDays([liveDay],[parsed[1]],{pics:[pic]}),/Pilih apakah laporan/);
+const excluded=mergeDays([liveDay],[parsed[1]],{pics:[pic],dailyPrintCoverage:false})[0];
+assert.equal(excluded.outputPrs,6);
+assert.equal(mergeDays([excluded],[parsed[1]],{pics:[pic],dailyPrintCoverage:false})[0].outputPrs,6);
+const included=mergeDays([liveDay],[{...parsed[1],outputPrs:6,byPic:{A:6},byGroup:{...parsed[1].byGroup,ADTP:6}}],{pics:[pic],dailyPrintCoverage:true})[0];
+assert.equal(included.outputPrs,6); assert.equal(included.dashboardPrint,undefined);
 const stock = excel({
   'Material Stock': [
     ['Material Stock', 'Material Name', 'For Printer', 'Actual Stock'],
